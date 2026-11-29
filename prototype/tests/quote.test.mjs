@@ -3,17 +3,24 @@ import { test } from "node:test";
 import { createServer } from "vite";
 import { calculateRoom, calculateWorkItem, quoteDocument, quoteLines, validateQuote, workItemFromPrice } from "../src/quote.ts";
 import { exampleQuote, newQuote, newRoom } from "../src/quote-drafts.ts";
+import { decorative, interior, quoteCases } from "../fixtures/quote-cases.ts";
 
 function apartmentQuote() {
-  const quote = exampleQuote();
-  const [livingRoom] = quote.rooms;
-  return {
-    ...quote,
-    rooms: [
-      { ...livingRoom, surface: "entrambi", ceilingRate: "8" },
-      { ...newRoom(2), name: "Camera", width: "3,20", length: "4", height: "2,70", openings: "1,89", rate: "10" },
-    ],
-  };
+  return { ...exampleQuote(), rooms: interior.quote.rooms };
+}
+
+for (const { name, quote, expectedLines, expectedTotal } of quoteCases) {
+  test(`caso campione: ${name}`, () => {
+    assert.equal(validateQuote(quote), null);
+    for (const format of ["dettagliato", "sintetico"]) {
+      const document = quoteDocument(quote, format);
+      assert.deepEqual(document.lines.map(({ cents }) => cents), expectedLines);
+      assert.equal(document.total, expectedTotal);
+      assert.equal(document.includes, quote.includes);
+      assert.equal(document.excludes, quote.excludes);
+      assert.equal("notes" in document, false);
+    }
+  });
 }
 
 test("calcola misure, detrazioni e arrotondamento al centesimo", () => {
@@ -104,6 +111,11 @@ test("mantiene il totale fra i due PDF e lascia le note interne fuori dai file",
     assert.ok(!summary.includes("45,03"));
     assert.ok(detailed.includes("Soffitto: 20,00"));
     assert.ok(!summary.includes("Soffitto"));
+
+    const decorativePdf = createQuotePdf(decorative.quote, "dettagliato").output();
+    assert.ok(decorativePdf.includes("Finitura a calce opaca"));
+    assert.ok(decorativePdf.includes("430,60"));
+    assert.ok(!decorativePdf.includes("CAMPIONE INTERNO L-07"));
   } finally {
     await server.close();
   }

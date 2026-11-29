@@ -4,6 +4,8 @@ Preventivi per imbianchini, decoratori e imprese di finiture. Il prodotto parte 
 
 La pianificazione vive nelle [milestone di GitHub](https://github.com/gabrielevaudano98/Myllo/milestones). Il modo di lavorare è descritto nell’[issue #98](https://github.com/gabrielevaudano98/Myllo/issues/98).
 
+I [casi campione del preventivatore](docs/casi-preventivo.md) descrivono misure, importi attesi e PDF fittizi.
+
 ## Sviluppo locale
 
 Usa Node.js 26 e il lockfile npm.
