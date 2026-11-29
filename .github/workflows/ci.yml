@@ -32,6 +32,12 @@ jobs:
           cache-dependency-path: prototype/package-lock.json
       - name: Installa dipendenze dal lockfile
         run: npm ci
+      - name: Audit delle dipendenze
+        run: npm audit --audit-level=high
+      - name: Verifica completezza del lock del runtime
+        run: |
+          npm run update:runtime-lock
+          git diff --exit-code -- mobile-runtime.lock.json
       - name: Calcoli, prezzi e PDF
         run: npm run test:quote
       - name: Build e integrità del runtime

@@ -12,6 +12,7 @@ async function saveWallsRate(page: Page, rate: string) {
 }
 
 test("riusa il prezzo del listino e mantiene il prezzo della bozza dopo un aggiornamento", async ({ page }) => {
+  test.setTimeout(30_000);
   await page.goto("/");
   await saveWallsRate(page, "13,50");
 

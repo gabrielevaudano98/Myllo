@@ -1,21 +1,21 @@
 import "@fontsource/work-sans/latin-400.css";
 import "@fontsource/work-sans/latin-600.css";
 import "@fontsource/newsreader/latin-500.css";
-import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { IconArrowLeft, IconChevronRight, IconFileDownload, IconFileText, IconLock, IconPlus, IconRulerMeasure, IconTag } from "@tabler/icons-react";
 import { FlowStack, KeyboardInput, KeyboardTextarea, MobileScroll, useFlow, useKeyboard, type FlowControls, type FlowScreen } from "./mobile";
 import {
   calculateRoom, calculateWorkItem, formatArea, quoteDocument, roomSurface, workItemFromPrice,
   validateQuote, type PdfFormat, type Quote, type QuoteKind, type Room, type WorkItem,
 } from "./quote";
-import { draftKey, loadDrafts, newQuote, newRoom, type Draft } from "./quote-drafts";
+import { draftKey, loadDrafts, newQuote, newRoom, saveDraftChange, type Draft, type DraftChange } from "./quote-drafts";
 import { loadPriceBook, priceCategories, priceUnits, savePriceEntry, type PriceCategory, type PriceEntry, type PriceUnit } from "./price-book";
 import { formatMoney, hundredths } from "./pricing";
 
 type QuoteState = {
   drafts: Draft[];
   active: Quote;
-  storageAvailable: boolean;
+  storageStatus: "saved" | "saving" | "unavailable";
   priceBook: PriceEntry[];
   savePrice: (entry: PriceEntry) => void;
   create: (kind: QuoteKind) => void;
@@ -368,9 +368,14 @@ function WorkItems() {
 
 function Editor() {
   const flow = useFlow();
-  const { active, update, storageAvailable } = useQuote();
+  const { active, update, storageStatus } = useQuote();
   const [error, setError] = useState("");
   const quote = active;
+  const storageMessage = {
+    saved: "Bozza salvata su questo dispositivo",
+    saving: "Salvataggio in corso…",
+    unavailable: "Salvataggio locale non disponibile",
+  }[storageStatus];
 
   function preview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -382,7 +387,7 @@ function Editor() {
   return (
     <Screen id="editor" className="myllo-inner">
       <h1>{quote.kind === "misura" ? "Preventivo a misura" : "Preventivo a corpo"}</h1>
-      <p className="myllo-subtle">{storageAvailable ? "Bozza salvata su questo dispositivo" : "Salvataggio locale non disponibile"}</p>
+      <p className="myllo-subtle">{storageMessage}</p>
       <form className="myllo-form" onSubmit={preview} noValidate>
         <div className="myllo-project-fields">
           <Field label="Nome del lavoro" value={quote.title} placeholder="Tinteggiatura appartamento" onChange={(title) => update({ title })} />
@@ -399,7 +404,10 @@ function Editor() {
                 onRemove={quote.rooms.length > 1 ? () => update((saved) => ({ rooms: saved.rooms.filter((item) => item.id !== room.id) })) : undefined}
               />
             ))}
-            <button className="myllo-secondary" type="button" onClick={() => update({ rooms: [...quote.rooms, newRoom(quote.rooms.length + 1)] })}>
+            <button className="myllo-secondary" type="button" onClick={() => {
+              const id = crypto.randomUUID();
+              update((saved) => ({ rooms: [...saved.rooms, newRoom(saved.rooms.length + 1, id)] }));
+            }}>
               <IconPlus size={19} stroke={1.8} aria-hidden="true" /> Aggiungi ambiente
             </button>
           </>
@@ -496,38 +504,63 @@ function editPriceScreen(entry?: PriceEntry): FlowScreen {
 export default function Prototype() {
   const [drafts, setDrafts] = useState(loadDrafts);
   const [activeId, setActiveId] = useState(drafts[0].id);
-  const [storageAvailable, setStorageAvailable] = useState(true);
+  const [storageStatus, setStorageStatus] = useState<QuoteState["storageStatus"]>("saved");
   const [priceBook, setPriceBook] = useState(loadPriceBook);
+  const pendingChanges = useRef<DraftChange[]>([]);
+  const saving = useRef(false);
   const active = drafts.find((draft) => draft.id === activeId) ?? drafts[0];
 
   useEffect(() => {
-    try {
-      localStorage.setItem(draftKey, JSON.stringify(drafts));
-      setStorageAvailable(true);
-    } catch {
-      setStorageAvailable(false);
+    function syncDrafts(event: StorageEvent) {
+      if (event.key === draftKey && !pendingChanges.current.length) setDrafts(loadDrafts());
     }
-  }, [drafts]);
+    window.addEventListener("storage", syncDrafts);
+    return () => window.removeEventListener("storage", syncDrafts);
+  }, []);
+
+  function changeDrafts(change: DraftChange) {
+    setDrafts(change);
+    setStorageStatus("saving");
+    pendingChanges.current.push(change);
+    if (!saving.current) void flushDraftChanges();
+  }
+
+  async function flushDraftChanges() {
+    saving.current = true;
+    try {
+      while (pendingChanges.current.length) {
+        const batch = pendingChanges.current.slice();
+        await saveDraftChange((drafts) => batch.reduce((current, applyChange) => applyChange(current), drafts));
+        pendingChanges.current.splice(0, batch.length);
+      }
+      setDrafts(loadDrafts());
+      setStorageStatus("saved");
+    } catch {
+      setStorageStatus("unavailable");
+    } finally {
+      saving.current = false;
+    }
+  }
 
   const state: QuoteState = {
     drafts,
     active: active.quote,
-    storageAvailable,
+    storageStatus,
     priceBook,
     savePrice: (entry) => setPriceBook(savePriceEntry(entry)),
     create: (kind) => {
       const draft = { id: crypto.randomUUID(), quote: newQuote(kind) };
-      setDrafts((current) => [draft, ...current]);
+      changeDrafts((current) => [draft, ...current]);
       setActiveId(draft.id);
     },
     open: (id) => {
       setActiveId(id);
-      setDrafts((current) => {
+      changeDrafts((current) => {
         const draft = current.find((item) => item.id === id);
         return draft ? [draft, ...current.filter((item) => item.id !== id)] : current;
       });
     },
-    update: (changes) => setDrafts((current) => {
+    update: (changes) => changeDrafts((current) => {
       const previous = current.find((draft) => draft.id === activeId);
       if (!previous) return current;
       const patch = typeof changes === "function" ? changes(previous.quote) : changes;
