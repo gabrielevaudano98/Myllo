@@ -208,25 +208,37 @@ function PriceBook({ onPick, unit }: { onPick?: (entry: PriceEntry) => void; uni
   );
 }
 
-function EditPrice({ entry }: { entry?: PriceEntry }) {
+function EditPrice({ entry, onAdd }: { entry?: PriceEntry; onAdd?: (entry: PriceEntry) => void }) {
   const flow = useFlow();
   const { savePrice } = useQuote();
   const [name, setName] = useState(entry?.name ?? "");
   const [category, setCategory] = useState<PriceCategory>(entry?.category ?? "Tinteggiatura");
   const [unit, setUnit] = useState<PriceUnit>(entry?.unit ?? "m²");
   const [rate, setRate] = useState(entry?.rate ?? "");
+  const [saveForLater, setSaveForLater] = useState(false);
   const [error, setError] = useState("");
+  const categoryField = <label className="myllo-field">
+    <span>Categoria</span>
+    <select value={category} onChange={(event) => setCategory(event.target.value as PriceCategory)}>
+      {priceCategories.map((item) => <option key={item}>{item}</option>)}
+    </select>
+  </label>;
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!name.trim()) return setError("Inserisci il nome della lavorazione.");
     if (hundredths(rate) === null) return setError("Inserisci un prezzo con al massimo due decimali.");
-    try {
-      savePrice({ id: entry?.id ?? crypto.randomUUID(), name: name.trim(), category, unit, rate: rate.trim() });
-      flow.pop();
-    } catch {
-      setError("Impossibile salvare il listino su questo dispositivo. Riprova.");
+    const value = { id: entry?.id ?? crypto.randomUUID(), name: name.trim(), category, unit, rate: rate.trim() };
+    if (!onAdd || saveForLater) {
+      try {
+        savePrice(value);
+      } catch {
+        setError("Impossibile salvare il listino su questo dispositivo. Riprova.");
+        return;
+      }
     }
+    onAdd?.(value);
+    flow.pop();
   }
 
   return (
@@ -234,21 +246,21 @@ function EditPrice({ entry }: { entry?: PriceEntry }) {
       <h1>{entry ? "Modifica lavorazione" : "Nuova lavorazione"}</h1>
       <form className="myllo-form" onSubmit={save} noValidate>
         <Field label="Nome della lavorazione" value={name} onChange={setName} />
-        <label className="myllo-field">
-          <span>Categoria</span>
-          <select value={category} onChange={(event) => setCategory(event.target.value as PriceCategory)}>
-            {priceCategories.map((item) => <option key={item}>{item}</option>)}
-          </select>
-        </label>
+        {!onAdd && categoryField}
         <label className="myllo-field">
           <span>Unità di misura</span>
           <select value={unit} onChange={(event) => setUnit(event.target.value as PriceUnit)}>
             {priceUnits.map((item) => <option value={item} key={item}>{unitLabels[item]}</option>)}
           </select>
         </label>
-        <Field numeric label="Prezzo unitario (€)" value={rate} placeholder="0,00" onChange={setRate} />
+        <Field numeric label={unit === "corpo" ? "Importo a corpo (€)" : "Prezzo unitario (€)"} value={rate} placeholder="0,00" onChange={setRate} />
+        {onAdd && <label className="myllo-save-option">
+          <input type="checkbox" checked={saveForLater} onChange={(event) => setSaveForLater(event.target.checked)} />
+          <span>Salva anche nel listino</span>
+        </label>}
+        {onAdd && saveForLater && categoryField}
         {error && <p className="myllo-error" role="alert">{error}</p>}
-        <button className="myllo-primary" type="submit">Salva nel listino</button>
+        <button className="myllo-primary" type="submit">{onAdd ? "Aggiungi al preventivo" : "Salva nel listino"}</button>
       </form>
     </Screen>
   );
@@ -359,9 +371,12 @@ function WorkItems() {
         onUpdate={(changes) => update((quote) => ({ workItems: quote.workItems?.map((saved) => saved.id === item.id ? { ...saved, ...changes } : saved) }))}
         onRemove={() => update((quote) => ({ workItems: quote.workItems?.filter((saved) => saved.id !== item.id) }))}
       />)}
-      <button className="myllo-secondary" type="button" onClick={() => flow.push(pickPriceScreen(add))}>
-        <IconPlus size={18} stroke={1.8} aria-hidden="true" /> Aggiungi dal listino
-      </button>
+      <div className="myllo-work-actions">
+        <button className="myllo-secondary" type="button" onClick={() => flow.push(editPriceScreen(undefined, add))}>
+          <IconPlus size={18} stroke={1.8} aria-hidden="true" /> Crea una voce
+        </button>
+        <button className="myllo-quiet-button" type="button" onClick={() => flow.push(pickPriceScreen(add))}>Aggiungi dal listino</button>
+      </div>
     </section>
   );
 }
@@ -497,8 +512,8 @@ function pickPriceScreen(onPick: (entry: PriceEntry) => void, unit?: PriceUnit):
   return { id: "price-picker", header: toolbar, headerHeight, render: () => <PriceBook onPick={onPick} unit={unit} /> };
 }
 
-function editPriceScreen(entry?: PriceEntry): FlowScreen {
-  return { id: "edit-price", header: toolbar, headerHeight, render: () => <EditPrice entry={entry} /> };
+function editPriceScreen(entry?: PriceEntry, onAdd?: (entry: PriceEntry) => void): FlowScreen {
+  return { id: "edit-price", header: toolbar, headerHeight, render: () => <EditPrice entry={entry} onAdd={onAdd} /> };
 }
 
 export default function Prototype() {
