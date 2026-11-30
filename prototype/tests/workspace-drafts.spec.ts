@@ -1,5 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { draftKey, exampleQuote, newQuote } from "../src/quote-drafts";
+import { priceKey, type PriceEntry } from "../src/price-book";
+import type { QuoteClient } from "../src/quote-clients";
 import type { WorkspaceQuote } from "../src/workspace-api";
 
 const activityA = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -25,6 +29,12 @@ async function fixture(page: Page, origin: string | undefined, account: typeof a
     draft: { ...newQuote("corpo"), title: "Facciata di Bruno", client: "Cliente Bruno", amount: "380" },
   }]]);
   const activityDrafts = { [activityA]: atelier, [activityB]: bottega, [activityC]: new Map<string, WorkspaceQuote>() };
+  const contacts: Record<string, QuoteClient[]> = {
+    [activityA]: [],
+    [activityB]: [{ id: randomUUID(), name: "Cliente Bruno" }],
+    [activityC]: [],
+  };
+  const prices: Record<string, PriceEntry[]> = { [activityA]: [], [activityB]: [], [activityC]: [] };
   const exp = Math.floor(Date.now() / 1000) + 900;
   const token = (actor: typeof alice) => `e30.${Buffer.from(JSON.stringify({ sub: actor.id, exp })).toString("base64url")}.test`;
   const headers = {
@@ -63,29 +73,52 @@ async function fixture(page: Page, origin: string | undefined, account: typeof a
       return route.fulfill({ status: 401, json: { error: "unauthorized" } });
     }
     const workspaces = memberships[account.id];
-    const [, , , workspace, , quoteId] = new URL(route.request().url()).pathname.split("/");
+    const url = new URL(route.request().url());
+    const [, , , workspace, resource, quoteId] = url.pathname.split("/");
     if (!workspace) return route.fulfill({ json: { workspaces } });
     const membership = workspaces.find((item) => item.id === workspace);
     if (!membership) return route.fulfill({ status: 404, json: { error: "not_found" } });
+    const method = route.request().method();
+    if (method !== "GET" && membership.role === "viewer") {
+      return route.fulfill({ status: 403, json: { error: "read_only" } });
+    }
+    if (resource === "contacts") {
+      if (method === "GET") return route.fulfill({ json: { contacts: contacts[workspace] } });
+      const { name, email, phone } = route.request().postDataJSON();
+      const contact = { id: quoteId ?? randomUUID(), name, email, phone };
+      contacts[workspace] = [...contacts[workspace].filter(({ id }) => id !== contact.id), contact];
+      return route.fulfill({ json: { contact } });
+    }
+    if (resource === "price-entries") {
+      if (method === "GET") return route.fulfill({ json: { entries: prices[workspace] } });
+      if (quoteId === "import") {
+        const { entries } = route.request().postDataJSON() as { entries: Omit<PriceEntry, "id">[] };
+        const additions = entries.filter((entry) => !prices[workspace].some((item) => priceKey(entry) === priceKey(item)));
+        prices[workspace].push(...additions.map((entry) => ({ ...entry, id: randomUUID() })));
+        return route.fulfill({ json: { count: additions.length, entries: prices[workspace] } });
+      }
+      const { entry } = route.request().postDataJSON();
+      prices[workspace] = [...prices[workspace].filter(({ id }) => id !== entry.id), entry];
+      return route.fulfill({ json: { entry } });
+    }
     const rows = activityDrafts[workspace];
     if (!quoteId) return route.fulfill({ json: {
-      quotes: [...rows.values()].reverse().map(({ id, draft }) => ({
-        id, title: draft.title, client: draft.client, kind: draft.kind, site: draft.site ?? "",
-      })),
+      quotes: [...rows.values()].reverse()
+        .filter(({ contactId }) => !url.searchParams.has("contactId") || url.searchParams.get("contactId") === contactId)
+        .map(({ id, draft, contactId }) => ({ id, title: draft.title, client: draft.client, kind: draft.kind, site: draft.site ?? "", contactId })),
       nextCursor: null,
     } });
     const previous = rows.get(quoteId);
-    if (route.request().method() === "GET") {
+    if (method === "GET") {
       return previous ? route.fulfill({ json: { quote: previous } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
     }
-    if (membership.role === "viewer") return route.fulfill({ status: 403, json: { error: "read_only" } });
     const { expectedVersion, draft, resumeAt, contactId, siteId, dealId } = route.request().postDataJSON();
     if ((previous?.version ?? 0) !== expectedVersion) return route.fulfill({ status: 409, json: { error: "version_conflict" } });
     const quote = { id: quoteId, version: expectedVersion + 1, draft, resumeAt, contactId, siteId, dealId };
     rows.set(quoteId, quote);
     return route.fulfill({ status: previous ? 200 : 201, json: { quote } });
   });
-  return { atelier, bottega };
+  return { atelier, bottega, contacts, prices };
 }
 
 async function signIn(page: Page, email: string) {
@@ -152,4 +185,67 @@ test("chi ha accesso in sola lettura può consultare una bozza senza modificarla
   await page.getByRole("button", { name: /Facciata di Bruno/ }).click();
   await expect(page.getByRole("textbox", { name: "Nome del lavoro" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Apri anteprima" })).toBeEnabled();
+});
+
+test("collega un cliente e conserva il prezzo scelto quando cambia il listino", async ({ page, baseURL }) => {
+  test.setTimeout(45_000);
+  const { atelier, contacts, prices } = await fixture(page, baseURL, alice);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Finiture Alba" }).click();
+  await page.getByRole("button", { name: "Listino", exact: true }).click();
+  await page.getByRole("button", { name: "Nuova lavorazione" }).click();
+  await page.getByRole("textbox", { name: "Nome della lavorazione" }).fill("Finitura portone");
+  await page.getByLabel("Unità di misura").selectOption("corpo");
+  await page.getByRole("textbox", { name: "Importo a corpo (€)" }).fill("410,50");
+  await page.getByRole("button", { name: "Salva nel listino" }).click();
+  await expect(page.getByRole("button", { name: /^Finitura portone/ })).toBeVisible();
+  await page.getByRole("button", { name: "Indietro" }).click();
+  await page.getByRole("button", { name: /^A corpo / }).click();
+  await page.getByRole("textbox", { name: "Nome del lavoro" }).fill("Restauro portone");
+  await page.getByRole("button", { name: "Scegli o aggiungi cliente" }).click();
+  await page.getByRole("textbox", { name: "Nome o ragione sociale" }).fill("Cliente Portone");
+  await page.getByRole("button", { name: "Aggiungi cliente" }).click();
+  await expect(page.getByRole("button", { name: "Scheda cliente: Cliente Portone" })).toBeVisible();
+  await page.getByRole("button", { name: "Dal listino per il lavoro a corpo" }).click();
+  await page.getByRole("button", { name: /^Finitura portone/ }).click();
+  await expect(page.getByText("Bozza salvata nell’attività", { exact: true })).toBeVisible();
+  const [saved] = atelier.values();
+  expect(saved.contactId).toBe(contacts[activityA][0].id);
+  expect(saved.draft.amount).toBe("410,50");
+
+  await page.getByRole("button", { name: "Scheda cliente: Cliente Portone" }).click();
+  await expect(page.getByTestId("flow-current").getByText("Restauro portone", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Modifica cliente" }).click();
+  await page.getByRole("textbox", { name: "Email", exact: true }).fill("portone@example.test");
+  await page.getByRole("button", { name: "Salva cliente" }).click();
+  await expect(page.getByText("portone@example.test", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Indietro" }).click();
+  await page.getByRole("button", { name: "Indietro" }).click();
+
+  await page.getByRole("button", { name: "Listino", exact: true }).click();
+  await page.getByRole("button", { name: /^Finitura portone/ }).click();
+  await page.getByRole("textbox", { name: "Importo a corpo (€)" }).fill("520");
+  await page.getByRole("button", { name: "Salva nel listino" }).click();
+  await expect(page.getByRole("button", { name: /Finitura portone.*520,00/ })).toBeVisible();
+  expect(prices[activityA][0].rate).toBe("520");
+  await page.getByRole("button", { name: "Indietro" }).click();
+  await page.getByRole("button", { name: /Restauro portone.*Cliente Portone/ }).click();
+  await expect(page.getByRole("textbox", { name: "Importo a corpo (€)" })).toHaveValue("410,50");
+});
+
+test("importa l’Excel nel listino dell’attività selezionata", async ({ page, baseURL }) => {
+  test.setTimeout(35_000);
+  const { prices } = await fixture(page, baseURL, alice);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Finiture Alba" }).click();
+  await page.getByRole("button", { name: "Listino", exact: true }).click();
+  await page.getByRole("button", { name: "Importa Excel" }).click();
+  await page.locator('input[type="file"]').setInputFiles(fileURLToPath(new URL("./fixtures/listino.xlsx", import.meta.url)));
+  await page.getByRole("combobox", { name: "Descrizione" }).selectOption("0");
+  await page.getByRole("combobox", { name: "Unità di misura" }).selectOption("1");
+  await page.getByRole("combobox", { name: "Prezzo unitario" }).selectOption("2");
+  await page.getByRole("button", { name: "Importa 3 voci" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "3 voci salvate nel listino." })).toBeVisible();
+  expect(prices[activityA]).toHaveLength(3);
+  expect(prices[activityC]).toHaveLength(0);
 });

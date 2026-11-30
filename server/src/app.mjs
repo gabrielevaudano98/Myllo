@@ -1,9 +1,10 @@
 import { createServer } from "node:http";
 import { asActor, requireWorkspace } from "./database.mjs";
+import { createContact, importPrices, listContacts, listPrices, savePrice, updateContact } from "./catalog.mjs";
 import { HttpError } from "./http-error.mjs";
 import { getQuote, isUuid, listQuotes, saveQuote } from "./quotes.mjs";
 
-const maxDraftBytes = 256 * 1024;
+const maxJsonBytes = 256 * 1024;
 
 function reply(response, status, body, extraHeaders = {}) {
   response.writeHead(status, {
@@ -21,16 +22,16 @@ function allowedMethod(response, method, ...allowed) {
   return false;
 }
 
-async function readDraft(request) {
+async function readJson(request) {
   const mediaType = request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase();
   if (mediaType !== "application/json") throw new HttpError(415, "unsupported_media_type");
-  if (Number(request.headers["content-length"]) > maxDraftBytes) throw new HttpError(413, "body_too_large");
+  if (Number(request.headers["content-length"]) > maxJsonBytes) throw new HttpError(413, "body_too_large");
 
   const chunks = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > maxDraftBytes) throw new HttpError(413, "body_too_large");
+    if (size > maxJsonBytes) throw new HttpError(413, "body_too_large");
     chunks.push(chunk);
   }
 
@@ -39,6 +40,12 @@ async function readDraft(request) {
   } catch {
     throw new HttpError(400, "invalid_json");
   }
+}
+
+function catalogRoute(resource, id) {
+  if (resource === "contacts") return id ? { PUT: updateContact } : { GET: listContacts, POST: createContact };
+  if (id === "import") return { POST: importPrices };
+  return id ? { PUT: savePrice } : { GET: listPrices };
 }
 
 export function createApi({ pool, verifyToken, logError = console.error }) {
@@ -61,22 +68,31 @@ export function createApi({ pool, verifyToken, logError = console.error }) {
         return;
       }
 
-      const route = /^\/api\/workspaces\/([^/]+)\/quotes(?:\/([^/]+))?$/.exec(pathname);
+      const route = /^\/api\/workspaces\/([^/]+)\/(quotes|contacts|price-entries)(?:\/([^/]+))?$/.exec(pathname);
       if (!route) throw new HttpError(404, "not_found");
-      const [, workspace, id] = route;
-      if (!allowedMethod(response, request.method, ...(id ? ["GET", "PUT"] : ["GET"]))) return;
+      const [, rawWorkspace, resource, rawId] = route;
+      const id = rawId?.toLowerCase();
+      const workspace = rawWorkspace.toLowerCase();
+      const catalog = resource === "quotes" ? null : catalogRoute(resource, id);
+      const methods = catalog ? Object.keys(catalog) : id ? ["GET", "PUT"] : ["GET"];
+      if (!allowedMethod(response, request.method, ...methods)) return;
       const actor = await verifyToken(request.headers.authorization);
-      if (!isUuid(workspace) || (id && !isUuid(id))) throw new HttpError(400, "invalid_id");
+      const priceImport = resource === "price-entries" && id === "import";
+      if (!isUuid(workspace) || (id && !priceImport && !isUuid(id))) throw new HttpError(400, "invalid_id");
 
-      const write = request.method === "PUT";
-      const input = write ? await readDraft(request) : undefined;
+      const write = request.method !== "GET";
+      const input = write ? await readJson(request) : undefined;
       const result = await asActor(pool, actor, workspace, async (db) => {
         await requireWorkspace(db, workspace, write);
+        if (catalog) {
+          const handler = catalog[request.method];
+          return id && !priceImport ? handler(db, workspace, id, input) : handler(db, workspace, input);
+        }
         if (write) return saveQuote(db, workspace, id, input);
         if (id) return { quote: await getQuote(db, workspace, id) };
-        return listQuotes(db, workspace, searchParams.get("after"));
+        return listQuotes(db, workspace, searchParams.get("after"), searchParams.get("contactId"));
       });
-      if (write) reply(response, result.created ? 201 : 200, { quote: result.quote });
+      if (write && !catalog) reply(response, result.created ? 201 : 200, { quote: result.quote });
       else reply(response, 200, result);
     } catch (error) {
       if (response.destroyed) return;

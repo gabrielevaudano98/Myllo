@@ -59,7 +59,7 @@ jobs:
           cache-dependency-path: |
             prototype/package-lock.json
             server/package-lock.json
-      - name: API autenticata e bozze per attività
+      - name: API autenticata per preventivi, clienti e listino
         working-directory: server
         env:
           PGHOST: 127.0.0.1

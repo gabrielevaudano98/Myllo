@@ -10,7 +10,7 @@ import {
 } from "./quote";
 import { draftKey, loadDrafts, newQuote, newRoom, saveDraftChange, type Draft, type DraftChange } from "./quote-drafts";
 import { clientKey, loadClients, sameClientName, saveClient, type QuoteClient } from "./quote-clients";
-import { loadPriceBook, priceBookKey, priceCategories, priceUnits, savePriceEntry, type PriceCategory, type PriceEntry, type PriceUnit } from "./price-book";
+import { loadPriceBook, maxConnectedImport, priceBookKey, priceCategories, priceUnits, savePriceEntry, type PriceCategory, type PriceEntry, type PriceUnit } from "./price-book";
 import {
   applyPriceImport, openPriceWorkbook, priceHeaderIndex, priceImportColumns, reviewPriceImport, suggestPriceMapping, validPriceMapping,
   type PriceImportField, type PriceImportMapping, type PriceSheet,
@@ -18,6 +18,8 @@ import {
 import { formatMoney, hundredths } from "./pricing";
 import { revisedInterior } from "../fixtures/quote-cases";
 import { useWorkspaceDrafts, type ConnectedDrafts, type StorageStatus } from "./use-workspace-drafts";
+import { useWorkspaceCatalog } from "./use-workspace-catalog";
+import { ApiError, type QuotePage } from "./workspace-api";
 
 type QuoteState = {
   drafts: Draft[];
@@ -35,7 +37,8 @@ type QuoteState = {
   listFailed: boolean;
   copyConflict: () => Promise<void>;
   priceBook: PriceEntry[];
-  savePrice: (entry: PriceEntry) => Promise<void>;
+  catalog?: Pick<ReturnType<typeof useWorkspaceCatalog>, "status" | "reload" | "updateContact">;
+  savePrice: (entry: PriceEntry, expected: PriceEntry | null) => Promise<void>;
   importPrices: typeof applyPriceImport;
   addClient: (name: string) => Promise<QuoteClient>;
   create: (kind: QuoteKind) => void;
@@ -197,7 +200,10 @@ function Start() {
         {drafts[0] && <DraftButton draft={drafts[0]} />}
         {connected && !drafts.length && <p className="myllo-subtle">Nessuna bozza salvata.</p>}
       </section>
-      {!connected && <PriceBookLink />}
+      <PriceBookLink />
+      {connected && <button className="myllo-quiet-button" type="button" onClick={() => flow.push(clientsScreen)}>
+        <IconUser size={18} stroke={1.7} aria-hidden="true" /> Clienti
+      </button>}
     </Screen>
   );
 }
@@ -293,25 +299,41 @@ function Field({
   );
 }
 
-function ClientPicker() {
+function CatalogStatus({ resource }: { resource: "contacts" | "prices" }) {
+  const { catalog } = useQuote();
+  const status = catalog?.status[resource];
+  if (status === "loading") return <p role="status">Caricamento…</p>;
+  if (status !== "unavailable") return null;
+  return <div>
+    <p className="myllo-error" role="alert">{resource === "contacts" ? "Impossibile caricare i clienti." : "Impossibile caricare il listino."}</p>
+    <button className="myllo-quiet-button" type="button" onClick={() => { void catalog?.reload(resource); }}>Riprova</button>
+  </div>;
+}
+
+function ClientPicker({ directory = false }: { directory?: boolean }) {
   const flow = useFlow();
-  const { active, addClient, clients, update } = useQuote();
-  const [query, setQuery] = useState(active.client);
+  const { active, addClient, clients, update, catalog, readOnly } = useQuote();
+  const [query, setQuery] = useState(directory ? "" : active.client);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const name = query.trim();
   const normalizedQuery = searchText(name);
   const results = clients.filter((client) => searchText(client.name).includes(normalizedQuery));
   const existing = results.find((client) => sameClientName(client.name, name));
+  const ready = !catalog || catalog.status.contacts === "ready";
 
   function select(client: QuoteClient) {
+    if (directory) {
+      flow.push(clientDetailsScreen(client));
+      return;
+    }
     update({ client: client.name, clientId: client.id });
     flow.pop();
   }
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!name || saving) return;
+    if (!name || saving || !ready || readOnly) return;
     if (existing) {
       select(existing);
       return;
@@ -324,17 +346,19 @@ function ClientPicker() {
       const client = await addClient(name);
       if (screen?.isConnected && !screen.inert) select(client);
     } catch {
-      setError("Non riesco a salvare il cliente su questo dispositivo. Riprova.");
+      setError("Impossibile salvare il cliente. Riprova.");
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <Screen id="client-picker" className="myllo-inner">
-      <h1>Scegli cliente</h1>
+    <Screen id={directory ? "clients" : "client-picker"} className="myllo-inner">
+      <h1>{directory ? "Clienti" : "Scegli cliente"}</h1>
       <form className="myllo-compact-form" onSubmit={create}>
         <Field label="Nome o ragione sociale" value={query} onChange={setQuery} />
+        <CatalogStatus resource="contacts" />
+        {directory && ready && !results.length && <p className="myllo-subtle" role="status">Nessun cliente trovato.</p>}
         {results.length > 0 && (
           <ul className="myllo-draft-list" aria-label="Clienti trovati">
             {results.map((client) => <li key={client.id}>
@@ -346,7 +370,7 @@ function ClientPicker() {
             </li>)}
           </ul>
         )}
-        {!existing && <button className="myllo-primary" type="submit" disabled={!name || saving}>
+        {!existing && !readOnly && <button className="myllo-primary" type="submit" disabled={!name || saving || !ready}>
           <IconPlus size={18} stroke={1.8} aria-hidden="true" /> {saving ? "Salvataggio…" : "Aggiungi cliente"}
         </button>}
         {error && <p className="myllo-error" role="alert">{error}</p>}
@@ -355,24 +379,108 @@ function ClientPicker() {
   );
 }
 
-function ClientDetails({ client }: { client: QuoteClient }) {
-  const { drafts } = useQuote();
+function ClientDetails({ client: initial }: { client: QuoteClient }) {
+  const { clients, drafts, catalog, connected, readOnly } = useQuote();
+  const client = clients.find((item) => item.id === initial.id) ?? initial;
+  const [editing, setEditing] = useState(false);
   const quotes = drafts.filter((draft) => draft.quote.clientId === client.id);
 
   return (
     <Screen id="client-details" className="myllo-inner">
       <h1>{client.name}</h1>
+      {editing && catalog ? <EditContact client={client} save={catalog.updateContact} close={() => setEditing(false)} /> : <>
+        {client.email && <p>{client.email}</p>}
+        {client.phone && <p>{client.phone}</p>}
+        {catalog && !readOnly && <button className="myllo-quiet-button myllo-project-action" type="button" onClick={() => setEditing(true)}>Modifica cliente</button>}
+      </>}
       <h2>Preventivi collegati</h2>
-      <ul className="myllo-client-quotes">
+      {connected ? <ClientHistory connected={connected} contactId={client.id} /> : <ul className="myllo-client-quotes">
         {quotes.map(({ id, quote }) => (
           <li key={id}>
             <strong>{draftTitle(quote)}</strong>
             <small>{[quote.site?.trim(), `A ${quote.kind}`].filter(Boolean).join(" · ")}</small>
           </li>
         ))}
-      </ul>
+      </ul>}
     </Screen>
   );
+}
+
+function EditContact({ client, save, close }: {
+  client: QuoteClient;
+  save: NonNullable<QuoteState["catalog"]>["updateContact"];
+  close: () => void;
+}) {
+  const [expected] = useState(client);
+  const [value, setValue] = useState(client);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving || !value.name.trim()) return;
+    setSaving(true);
+    setError("");
+    try {
+      await save(value, expected);
+      close();
+    } catch (problem) {
+      setError(problem instanceof ApiError && problem.status === 409
+        ? "Il cliente è cambiato o il nome è già in rubrica. Controlla la scheda e riprova."
+        : "Impossibile salvare il cliente. Riprova.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <form className="myllo-form" onSubmit={submit}>
+    <Field label="Nome o ragione sociale" value={value.name} onChange={(name) => setValue({ ...value, name })} />
+    <Field label="Email" value={value.email ?? ""} onChange={(email) => setValue({ ...value, email })} />
+    <Field label="Telefono" value={value.phone ?? ""} onChange={(phone) => setValue({ ...value, phone })} />
+    {error && <p className="myllo-error" role="alert">{error}</p>}
+    <button className="myllo-primary" type="submit" disabled={saving || !value.name.trim()}>Salva cliente</button>
+    <button className="myllo-quiet-button" type="button" disabled={saving} onClick={close}>Annulla</button>
+  </form>;
+}
+
+function ClientHistory({ connected, contactId }: { connected: ConnectedDrafts; contactId: string }) {
+  const [rows, setRows] = useState<QuotePage["quotes"]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const [request, setRequest] = useState<{ after: string | null }>({ after: null });
+  const [status, setStatus] = useState<"loading" | "ready" | "unavailable">("loading");
+  useEffect(() => {
+    const controller = new AbortController();
+    connected.api.page(connected.workspace.id, request.after, controller.signal, contactId).then((page) => {
+      if (controller.signal.aborted) return;
+      setRows((current) => request.after ? [...current, ...page.quotes] : page.quotes);
+      setNext(page.nextCursor);
+      setStatus("ready");
+    }).catch(() => {
+      if (!controller.signal.aborted) setStatus("unavailable");
+    });
+    return () => controller.abort();
+  }, [connected, contactId, request]);
+
+  function load(after: string | null) {
+    setStatus("loading");
+    setRequest({ after });
+  }
+
+  return <>
+    {rows.length > 0 && <ul className="myllo-client-quotes">
+      {rows.map(({ id, title, kind, site }) => <li key={id}>
+        <strong>{title.trim() || `Preventivo a ${kind}`}</strong>
+        <small>{[site.trim(), `A ${kind}`].filter(Boolean).join(" · ")}</small>
+      </li>)}
+    </ul>}
+    {status === "loading" && <p role="status">Caricamento preventivi…</p>}
+    {status === "unavailable" && <>
+      <p className="myllo-error" role="alert">Impossibile caricare i preventivi del cliente.</p>
+      <button className="myllo-quiet-button" type="button" onClick={() => load(request.after)}>Riprova</button>
+    </>}
+    {status === "ready" && !rows.length && <p className="myllo-subtle">Nessun preventivo collegato.</p>}
+    {status === "ready" && next && <button className="myllo-quiet-button" type="button" onClick={() => load(next)}>Carica altri preventivi</button>}
+  </>;
 }
 
 function PriceBookLink() {
@@ -383,6 +491,12 @@ function PriceBookLink() {
 }
 
 const unitLabels: Record<PriceUnit, string> = { "m²": "Metro quadro (m²)", m: "Metro lineare (m)", pz: "Pezzo (pz)", corpo: "A corpo" };
+
+function priceSaveError(problem: unknown) {
+  return problem instanceof ApiError && problem.status === 409
+    ? "La voce è cambiata. Riaprila dal listino per controllare il prezzo aggiornato."
+    : "Impossibile salvare il listino. Riprova.";
+}
 
 function FirstPrice({ entry, onUse, onCancel }: { entry: PriceEntry; onUse: (entry: PriceEntry) => void; onCancel: () => void }) {
   const { savePrice } = useQuote();
@@ -412,10 +526,10 @@ function FirstPrice({ entry, onUse, onCancel }: { entry: PriceEntry; onUse: (ent
     setSaving(true);
     setError("");
     try {
-      await savePrice(value);
+      await savePrice(value, entry);
       if (screen?.isConnected && !screen.inert) onUse(value);
-    } catch {
-      setError("Impossibile salvare il listino su questo dispositivo. Riprova.");
+    } catch (problem) {
+      setError(priceSaveError(problem));
     } finally {
       setSaving(false);
     }
@@ -441,13 +555,15 @@ function FirstPrice({ entry, onUse, onCancel }: { entry: PriceEntry; onUse: (ent
 
 function PriceBook({ onPick, unit }: { onPick?: (entry: PriceEntry) => void; unit?: PriceUnit }) {
   const flow = useFlow();
-  const { priceBook } = useQuote();
+  const { priceBook, catalog, readOnly } = useQuote();
   const [query, setQuery] = useState("");
   const [pendingEntry, setPendingEntry] = useState<PriceEntry>();
   const search = searchText(query.trim());
   const entries = priceBook.filter((entry) => (
     (!unit || entry.unit === unit) && searchText(`${entry.name} ${entry.category} ${unitLabels[entry.unit]}`).includes(search)
   ));
+  const categories = [...new Set([...priceCategories, ...entries.map(({ category }) => category)])];
+  const ready = !catalog || catalog.status.prices === "ready";
 
   function select(entry: PriceEntry) {
     onPick?.(entry);
@@ -465,18 +581,19 @@ function PriceBook({ onPick, unit }: { onPick?: (entry: PriceEntry) => void; uni
     <Screen id={onPick ? "price-picker" : "price-book"} className="myllo-inner myllo-price-book">
       <div className="myllo-price-heading">
         <h1>{onPick ? "Scegli dal listino" : "Listino"}</h1>
-        {!onPick && <button className="myllo-quiet-button" type="button" onClick={() => flow.push(editPriceScreen())}>
+        {!onPick && !readOnly && <button className="myllo-quiet-button" type="button" disabled={!ready} onClick={() => flow.push(editPriceScreen())}>
           <IconPlus size={18} stroke={1.8} aria-hidden="true" /> Nuova lavorazione
         </button>}
       </div>
-      <button className="myllo-quiet-button myllo-project-action" type="button" onClick={() => flow.push(importPriceBookScreen)}>
+      {!readOnly && <button className="myllo-quiet-button myllo-project-action" type="button" disabled={!ready} onClick={() => flow.push(importPriceBookScreen)}>
         <IconUpload size={18} stroke={1.8} aria-hidden="true" /> Importa Excel
-      </button>
+      </button>}
       <Field label="Cerca una lavorazione" value={query} placeholder="Es. battiscopa" onChange={setQuery} />
-      {!entries.length && <p className="myllo-subtle" role="status">
+      <CatalogStatus resource="prices" />
+      {ready && !entries.length && <p className="myllo-subtle" role="status">
         {search ? "Nessuna lavorazione trovata." : "Il listino non ha ancora lavorazioni per questa unità."}
       </p>}
-      {priceCategories.map((category) => {
+      {categories.map((category) => {
         const group = entries.filter((entry) => entry.category === category);
         if (!group.length) return null;
         return <section className="myllo-price-group" key={category}>
@@ -485,14 +602,14 @@ function PriceBook({ onPick, unit }: { onPick?: (entry: PriceEntry) => void; uni
             {group.map((entry) => {
               const rate = hundredths(entry.rate);
               return <li key={entry.id}>
-                <button className="myllo-price-row" type="button" onClick={() => {
+                <button className="myllo-price-row" type="button" disabled={readOnly} onClick={() => {
                   if (!onPick) flow.push(editPriceScreen(entry));
                   else if (rate === null) setPendingEntry(entry);
                   else select(entry);
                 }}>
                   <span><strong>{entry.name}</strong><small>{unitLabels[entry.unit]}</small></span>
                   <span>{rate === null ? "Imposta prezzo" : formatMoney(rate)}</span>
-                  <IconChevronRight size={16} stroke={1.7} aria-hidden="true" />
+                  {!readOnly && <IconChevronRight size={16} stroke={1.7} aria-hidden="true" />}
                 </button>
               </li>;
             })}
@@ -506,9 +623,10 @@ function PriceBook({ onPick, unit }: { onPick?: (entry: PriceEntry) => void; uni
 
 function EditPrice({ entry, onAdd }: { entry?: PriceEntry; onAdd?: (entry: PriceEntry) => void }) {
   const flow = useFlow();
-  const { savePrice, connected } = useQuote();
+  const { savePrice } = useQuote();
+  const [id] = useState(() => entry?.id ?? crypto.randomUUID());
   const [name, setName] = useState(entry?.name ?? "");
-  const [category, setCategory] = useState<PriceCategory>(entry?.category ?? "Tinteggiatura");
+  const [category, setCategory] = useState(entry?.category ?? "Tinteggiatura");
   const [unit, setUnit] = useState<PriceUnit>(entry?.unit ?? "m²");
   const [rate, setRate] = useState(entry?.rate ?? "");
   const [saveForLater, setSaveForLater] = useState(false);
@@ -516,8 +634,8 @@ function EditPrice({ entry, onAdd }: { entry?: PriceEntry; onAdd?: (entry: Price
   const [error, setError] = useState("");
   const categoryField = <label className="myllo-field">
     <span>Categoria</span>
-    <select value={category} onChange={(event) => setCategory(event.target.value as PriceCategory)}>
-      {priceCategories.map((item) => <option key={item}>{item}</option>)}
+    <select value={category} onChange={(event) => setCategory(event.target.value)}>
+      {[...new Set([...priceCategories, ...(entry ? [entry.category] : [])])].map((item) => <option key={item}>{item}</option>)}
     </select>
   </label>;
 
@@ -526,14 +644,14 @@ function EditPrice({ entry, onAdd }: { entry?: PriceEntry; onAdd?: (entry: Price
     if (saving) return;
     if (!name.trim()) return setError("Inserisci il nome della lavorazione.");
     if (hundredths(rate) === null) return setError("Inserisci un prezzo con al massimo due decimali.");
-    const value = { id: entry?.id ?? crypto.randomUUID(), name: name.trim(), category, unit, rate: rate.trim() };
+    const value = { id, name: name.trim(), category, unit, rate: rate.trim() };
     if (!onAdd || saveForLater) {
       const screen = event.currentTarget.closest("main");
       setSaving(true);
       try {
-        await savePrice(value);
-      } catch {
-        setError("Impossibile salvare il listino su questo dispositivo. Riprova.");
+        await savePrice(value, entry ?? null);
+      } catch (problem) {
+        setError(priceSaveError(problem));
         return;
       } finally {
         setSaving(false);
@@ -557,7 +675,7 @@ function EditPrice({ entry, onAdd }: { entry?: PriceEntry; onAdd?: (entry: Price
           </select>
         </label>
         <Field numeric label={unit === "corpo" ? "Importo a corpo (€)" : "Prezzo unitario (€)"} value={rate} placeholder="0,00" onChange={setRate} />
-        {onAdd && !connected && <label className="myllo-save-option">
+        {onAdd && <label className="myllo-save-option">
           <input type="checkbox" checked={saveForLater} onChange={(event) => setSaveForLater(event.target.checked)} />
           <span>Salva anche nel listino</span>
         </label>}
@@ -571,7 +689,7 @@ function EditPrice({ entry, onAdd }: { entry?: PriceEntry; onAdd?: (entry: Price
 
 function ImportPriceBook() {
   const flow = useFlow();
-  const { priceBook, importPrices } = useQuote();
+  const { priceBook, importPrices, connected } = useQuote();
   const chooseFile = useRef<HTMLInputElement>(null);
   const [workbook, setWorkbook] = useState<{ name: string; sheets: PriceSheet[] }>();
   const [sheetIndex, setSheetIndex] = useState(0);
@@ -586,6 +704,7 @@ function ImportPriceBook() {
   const header = rows?.[priceHeaderIndex(rows)] ?? [];
   const review = rows ? reviewPriceImport(rows, mapping, priceBook) : [];
   const ready = review.filter(({ status }) => status === "new" || status === "fill").length;
+  const overLimit = Boolean(connected && ready > maxConnectedImport);
 
   function selectSheet(sheets: PriceSheet[], index: number) {
     const data = sheets[index].data;
@@ -613,13 +732,13 @@ function ImportPriceBook() {
   }
 
   async function commit() {
-    if (!rows || !ready || saving) return;
+    if (!rows || !ready || saving || overLimit) return;
     setSaving(true);
     setError("");
     try {
       setImported(await importPrices(rows, mapping, category));
-    } catch {
-      setError("Impossibile salvare il listino su questo dispositivo. Riprova.");
+    } catch (problem) {
+      setError(priceSaveError(problem));
     } finally {
       setSaving(false);
     }
@@ -684,6 +803,7 @@ function ImportPriceBook() {
                   <>
                     <h2>Anteprima importazione</h2>
                     <p role="status">{ready} da importare · {review.length - ready} da saltare</p>
+                    {overLimit && <p className="myllo-error" role="alert">Importa fino a {maxConnectedImport} nuove voci per foglio.</p>}
                     {review.length > 0 && (
                       <ul className="myllo-import-rows" aria-label="Righe del foglio">
                         {review.slice(0, visibleRows).map((entry) => (
@@ -699,7 +819,7 @@ function ImportPriceBook() {
                       </ul>
                     )}
                     {visibleRows < review.length && <button className="myllo-quiet-button" type="button" onClick={() => setVisibleRows(visibleRows + 20)}>Mostra altre righe</button>}
-                    <button className="myllo-primary" type="button" onClick={commit} disabled={!ready || saving}>
+                    <button className="myllo-primary" type="button" onClick={commit} disabled={!ready || saving || overLimit}>
                       {saving ? "Salvataggio…" : ready === 1 ? "Importa 1 voce" : `Importa ${ready} voci`}
                     </button>
                   </>
@@ -717,11 +837,10 @@ function PriceField({ label, actionLabel, value, unit, onChange, quoteField }: {
   label: string; actionLabel: string; value: string; unit: PriceUnit; onChange: (rate: string) => void; quoteField: string;
 }) {
   const flow = useFlow();
-  const { connected } = useQuote();
   return <div className="myllo-price-field">
     <Field numeric label={label} value={value} placeholder="0,00" onChange={onChange} quoteField={quoteField} />
-    {!connected && <button className="myllo-quiet-button" type="button" aria-label={actionLabel}
-      onClick={() => flow.push(pickPriceScreen((entry) => onChange(entry.rate), unit))}>Dal listino</button>}
+    <button className="myllo-quiet-button" type="button" aria-label={actionLabel}
+      onClick={() => flow.push(pickPriceScreen((entry) => onChange(entry.rate), unit))}>Dal listino</button>
   </div>;
 }
 
@@ -807,7 +926,7 @@ function WorkItemEditor({ item, onUpdate, onRemove }: {
 
 function WorkItems() {
   const flow = useFlow();
-  const { active, update, connected } = useQuote();
+  const { active, update } = useQuote();
 
   function add(entry: PriceEntry) {
     const item = workItemFromPrice(entry, crypto.randomUUID());
@@ -825,7 +944,7 @@ function WorkItems() {
         <button className="myllo-secondary" type="button" onClick={() => flow.push(editPriceScreen(undefined, add))}>
           <IconPlus size={18} stroke={1.8} aria-hidden="true" /> Crea una voce
         </button>
-        {!connected && <button className="myllo-quiet-button" type="button" onClick={() => flow.push(pickPriceScreen(add))}>Aggiungi dal listino</button>}
+        <button className="myllo-quiet-button" type="button" onClick={() => flow.push(pickPriceScreen(add))}>Aggiungi dal listino</button>
       </div>
     </section>
   );
@@ -940,17 +1059,17 @@ function Editor() {
               <Field label="Nome del lavoro" value={quote.title} placeholder="Tinteggiatura appartamento" onChange={(title) => update({ title })} quoteField="title" />
               {client ? (
                 <div className="myllo-client-summary">
-                  <button ref={clientAction} className="myllo-draft" type="button" aria-label={`Scheda cliente: ${client.name}`} onClick={() => openClient(clientDetailsScreen(client))}>
+                  <button ref={clientAction} className="myllo-draft" type="button" aria-label={`Scheda cliente: ${quote.client || client.name}`} onClick={() => openClient(clientDetailsScreen(client))}>
                     <span className="myllo-icon-tile"><IconUser size={21} stroke={1.65} aria-hidden="true" /></span>
-                    <span><small>Cliente</small><strong>{client.name}</strong></span>
+                    <span><small>Cliente</small><strong>{quote.client || client.name}</strong></span>
                     <IconChevronRight size={18} stroke={1.7} aria-hidden="true" />
                   </button>
                   <button className="myllo-quiet-button" type="button" onClick={() => openClient(clientPickerScreen)}>Cambia cliente</button>
                 </div>
               ) : (
                 <>
-                  <Field label="Cliente" value={quote.client} placeholder="Nome o ragione sociale" onChange={(client) => update(connected ? { client } : { client, clientId: undefined })} quoteField="client" />
-                  {!connected && <button ref={clientAction} className="myllo-quiet-button myllo-project-action" type="button" onClick={() => openClient(clientPickerScreen)}>Scegli o aggiungi cliente</button>}
+                  <Field label="Cliente" value={quote.client} placeholder="Nome o ragione sociale" onChange={(client) => update({ client, clientId: undefined })} quoteField="client" />
+                  <button ref={clientAction} className="myllo-quiet-button myllo-project-action" type="button" onClick={() => openClient(clientPickerScreen)}>Scegli o aggiungi cliente</button>
                 </>
               )}
               <Field label="Cantiere (facoltativo)" value={quote.site ?? ""} placeholder="Nome o indirizzo del cantiere" onChange={(site) => update({ site })} />
@@ -1066,6 +1185,7 @@ const previewScreen: FlowScreen = { id: "preview", header: toolbar, headerHeight
 const priceBookScreen: FlowScreen = { id: "price-book", header: toolbar, headerHeight, render: () => <PriceBook /> };
 const importPriceBookScreen: FlowScreen = { id: "import-price-book", header: toolbar, headerHeight, render: () => <ImportPriceBook /> };
 const clientPickerScreen: FlowScreen = { id: "client-picker", header: toolbar, headerHeight, render: () => <ClientPicker /> };
+const clientsScreen: FlowScreen = { id: "clients", header: toolbar, headerHeight, render: () => <ClientPicker directory /> };
 
 function clientDetailsScreen(client: QuoteClient): FlowScreen {
   return { id: "client-details", header: toolbar, headerHeight, render: () => <ClientDetails client={client} /> };
@@ -1094,6 +1214,7 @@ export default function Prototype() {
 
 function QuoteEditor({ connected, leave }: { connected?: ConnectedDrafts; leave?: () => void }) {
   const cloud = useWorkspaceDrafts(connected);
+  const catalog = useWorkspaceCatalog(connected);
   const [localDrafts, setDrafts] = useState(() => connected ? [] : loadDrafts());
   const drafts = connected ? cloud.drafts : localDrafts;
   const [activeId, setActiveId] = useState(drafts[0]?.id ?? "");
@@ -1182,7 +1303,7 @@ function QuoteEditor({ connected, leave }: { connected?: ConnectedDrafts; leave?
 
   const state: QuoteState = {
     drafts,
-    clients,
+    clients: connected ? catalog.contacts : clients,
     active: active.quote,
     resumeAt: active.resumeAt,
     storageStatus,
@@ -1200,17 +1321,26 @@ function QuoteEditor({ connected, leave }: { connected?: ConnectedDrafts; leave?
       const copy = await cloud.copyConflict();
       if (copy) setActiveId((id) => id === copy.original ? copy.id : id);
     },
-    priceBook,
-    savePrice: async (entry) => {
+    priceBook: connected ? catalog.prices : priceBook,
+    catalog: connected ? catalog : undefined,
+    savePrice: async (entry, expected) => {
+      if (connected) return catalog.savePrice(entry, expected);
       await savePriceEntry(entry);
       setPriceBook(loadPriceBook());
     },
     importPrices: async (rows, mapping, category) => {
+      if (connected) {
+        const proposed = reviewPriceImport(rows, mapping, catalog.prices).flatMap((entry) => (
+          "price" in entry ? [{ ...entry.price, category }] : []
+        ));
+        return catalog.importPrices(proposed);
+      }
       const count = await applyPriceImport(rows, mapping, category);
       setPriceBook(loadPriceBook());
       return count;
     },
     addClient: async (name) => {
+      if (connected) return catalog.addContact(name);
       const client = await saveClient(name);
       setClients(loadClients());
       return client;

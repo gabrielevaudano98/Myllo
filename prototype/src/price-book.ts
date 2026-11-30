@@ -5,7 +5,13 @@ export const priceUnits = ["m²", "m", "pz", "corpo"] as const;
 
 export type PriceCategory = typeof priceCategories[number];
 export type PriceUnit = typeof priceUnits[number];
-export type PriceEntry = { id: string; name: string; category: PriceCategory; unit: PriceUnit; rate: string };
+export type PriceEntry = { id: string; name: string; category: string; unit: PriceUnit; rate: string };
+
+export const maxConnectedImport = 500;
+
+export function priceKey({ name, unit }: Pick<PriceEntry, "name" | "unit">) {
+  return `${name.trim().replace(/\s+/g, " ").normalize("NFKC").toLocaleLowerCase("it-IT")}|${unit}`;
+}
 
 const seeds: Omit<PriceEntry, "rate">[] = [
   { id: "pareti", name: "Tinteggiatura pareti", category: "Tinteggiatura", unit: "m²" },
