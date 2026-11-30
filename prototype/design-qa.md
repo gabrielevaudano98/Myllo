@@ -37,3 +37,15 @@ La home di presentazione adotta la direzione editoriale chiara. La copertina del
 | Materiale | La fotografia illustrativa del marmorino è l’asset originale già usato nella copertina di Myllo. |
 
 Quantità, inclusioni ed esclusioni sono consultabili nella home. Il test del percorso mobile confronta il totale con quello del PDF effettivamente scaricato e con l’anteprima nell’app, e verifica la riservatezza delle note.
+
+## Esiti del salvataggio locale e testi dell’editor
+
+| Stato | Messaggio e azione |
+| --- | --- |
+| Bozza in salvataggio | L’editor indica che la scrittura è in corso. |
+| Bozza salvata | L’editor conferma che i dati sono conservati su questo dispositivo. Se manca la rete, lo indica esplicitamente. |
+| Errore di salvataggio | L’editor indica che le modifiche sono ancora nella scheda. Riprova resta disponibile nell’intestazione mentre si naviga nell’app. Finché ci sono scritture in attesa, il browser può chiedere conferma prima di chiudere la scheda. |
+| Elenco filtrato senza risultati | La pagina distingue il filtro per stato dalla ricerca testuale e offre un’azione per tornare alle bozze. |
+| Anteprima | I testi accanto a Sintetico e Dettagliato chiariscono cosa viene mostrato nel documento. |
+
+La revisione del copy ha seguito il criterio di spiegare esito, conseguenza e prossima azione. I percorsi coperti dai test includono una scrittura bloccata, una lettura temporaneamente indisponibile, la ricerca senza risultati e il salvataggio offline con l’app già aperta. La sincronizzazione tra dispositivi richiede il relativo flusso applicativo. [Impeccable Clarify](https://github.com/pbakaus/impeccable/blob/main/.agent/skills/impeccable/reference/clarify.md)

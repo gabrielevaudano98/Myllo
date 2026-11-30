@@ -27,6 +27,14 @@ test("trova una bozza, conserva la ricerca e riapre l’ultima sezione modificat
   await expect(incomplete).toHaveCount(0);
 
   const search = page.getByRole("textbox", { name: "Cerca preventivi" });
+  await search.fill("cantiere inesistente");
+  await search.press("Tab");
+  await expect(page.getByRole("status")).toHaveText("Nessuna bozza corrisponde alla ricerca.");
+  await page.getByRole("button", { name: "Azzera ricerca e filtri" }).click();
+  await expect(search).toHaveValue("");
+  await expect(incomplete).toBeVisible();
+  await expect(ready).toBeVisible();
+
   await search.fill("elodie cucina");
   await search.press("Tab");
   await expect(ready).toHaveText(/Élodie Bianchi.*Pronta per l’anteprima/);

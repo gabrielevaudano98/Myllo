@@ -24,6 +24,8 @@ type QuoteState = {
   active: Quote;
   resumeAt?: string;
   storageStatus: "saved" | "saving" | "unavailable";
+  online: boolean;
+  retryDraftSave: () => void;
   priceBook: PriceEntry[];
   savePrice: (entry: PriceEntry) => Promise<void>;
   importPrices: typeof applyPriceImport;
@@ -45,6 +47,7 @@ function useQuote() {
 }
 
 function Toolbar({ onBack }: { onBack?: () => void }) {
+  const { storageStatus, retryDraftSave } = useQuote();
   return (
     <div className="myllo-toolbar">
       {onBack && (
@@ -53,6 +56,12 @@ function Toolbar({ onBack }: { onBack?: () => void }) {
         </button>
       )}
       <span className="myllo-wordmark">Myllo</span>
+      {storageStatus === "unavailable" && (
+        <button className="myllo-storage-retry" type="button" onClick={retryDraftSave}>
+          <span>Bozza non salvata</span>
+          <strong>Riprova</strong>
+        </button>
+      )}
     </div>
   );
 }
@@ -104,8 +113,8 @@ function Start() {
   const { create, createExample, drafts } = useQuote();
   const showExample = new URLSearchParams(window.location.search).get("esempio") === "interni";
   const choices = [
-    { kind: "misura", label: "A misura", description: "Calcola il prezzo dalle superfici", Icon: IconRulerMeasure },
-    { kind: "corpo", label: "A corpo", description: "Imposta un prezzo per il lavoro", Icon: IconTag },
+    { kind: "misura", label: "A misura", description: "Superfici e prezzi unitari", Icon: IconRulerMeasure },
+    { kind: "corpo", label: "A corpo", description: "Un importo per l’intervento", Icon: IconTag },
   ] as const;
 
   return (
@@ -182,8 +191,10 @@ function Home() {
       {results.length ? <ul className="myllo-draft-list" aria-label="Bozze recenti">
         {results.map(({ draft, ready }) => <li key={draft.id}><DraftButton draft={draft} ready={ready} /></li>)}
       </ul> : <div className="myllo-draft-empty">
-        <p role="status">Nessun preventivo trovato.</p>
-        <button className="myllo-quiet-button" type="button" onClick={() => { setQuery(""); setFilter("tutte"); }}>Mostra tutte le bozze</button>
+        <p role="status">{terms.length ? "Nessuna bozza corrisponde alla ricerca." : "Nessuna bozza con questo stato."}</p>
+        <button className="myllo-quiet-button" type="button" onClick={() => { setQuery(""); setFilter("tutte"); }}>
+          {terms.length ? "Azzera ricerca e filtri" : "Mostra tutte le bozze"}
+        </button>
       </div>}
     </Screen>
   );
@@ -791,9 +802,20 @@ function focusInEditor(field: HTMLElement) {
   field.addEventListener("blur", () => observer.disconnect(), { once: true });
 }
 
+function DraftSaveStatus() {
+  const { storageStatus, online } = useQuote();
+  const message = {
+    saved: online ? "Bozza salvata su questo dispositivo" : "Bozza salvata su questo dispositivo. Sei offline.",
+    saving: "Salvataggio della bozza in corso…",
+    unavailable: "Il salvataggio non è riuscito. Le modifiche sono ancora in questa scheda. Riprova prima di chiuderla.",
+  }[storageStatus];
+
+  return <p className="myllo-save-status" data-state={storageStatus} role="status">{message}</p>;
+}
+
 function Editor() {
   const flow = useFlow();
-  const { active, clients, resumeAt, rememberSection, update, storageStatus } = useQuote();
+  const { active, clients, resumeAt, rememberSection, update } = useQuote();
   const [initialSection] = useState(resumeAt);
   const form = useRef<HTMLFormElement>(null);
   const clientAction = useRef<HTMLButtonElement>(null);
@@ -802,11 +824,6 @@ function Editor() {
   const quote = active;
   const client = clients.find((item) => item.id === quote.clientId);
   const issue = attempted ? validateQuote(quote) : null;
-  const storageMessage = {
-    saved: "Bozza salvata su questo dispositivo",
-    saving: "Salvataggio in corso…",
-    unavailable: "Salvataggio locale non disponibile",
-  }[storageStatus];
 
   useLayoutEffect(() => {
     if (!initialSection || initialSection === "dati") return;
@@ -857,7 +874,7 @@ function Editor() {
   return (
     <Screen id="editor" className="myllo-inner">
       <h1>{quote.kind === "misura" ? "Preventivo a misura" : "Preventivo a corpo"}</h1>
-      <p className="myllo-subtle">{storageMessage}</p>
+      <DraftSaveStatus />
       <QuoteIssueContext.Provider value={issue}>
         <form ref={form} className="myllo-form" onClickCapture={trackSection} onChangeCapture={trackSection} onSubmit={preview} noValidate>
           <div className="myllo-project-fields" data-quote-section="dati">
@@ -954,6 +971,9 @@ function Preview() {
           </button>
         ))}
       </div>
+      <p className="myllo-subtle myllo-format-help">{format === "sintetico"
+        ? "Riepiloga le lavorazioni e gli importi."
+        : "Mostra il calcolo delle voci con misure o quantità."}</p>
       <article className="myllo-document" aria-label="Documento per il cliente">
         <p className="myllo-document-brand">Myllo</p>
         <h2>{title}</h2>
@@ -1003,6 +1023,7 @@ export default function Prototype() {
   const [drafts, setDrafts] = useState(loadDrafts);
   const [activeId, setActiveId] = useState(drafts[0].id);
   const [storageStatus, setStorageStatus] = useState<QuoteState["storageStatus"]>("saved");
+  const [online, setOnline] = useState(() => navigator.onLine);
   const [priceBook, setPriceBook] = useState(loadPriceBook);
   const [clients, setClients] = useState(loadClients);
   const pendingChanges = useRef<DraftChange[]>([]);
@@ -1020,22 +1041,45 @@ export default function Prototype() {
     return () => window.removeEventListener("storage", syncDrafts);
   }, []);
 
+  useEffect(() => {
+    const updateConnection = () => setOnline(navigator.onLine);
+    window.addEventListener("online", updateConnection);
+    window.addEventListener("offline", updateConnection);
+    return () => {
+      window.removeEventListener("online", updateConnection);
+      window.removeEventListener("offline", updateConnection);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (storageStatus === "saved") return;
+    function protectDraft(event: BeforeUnloadEvent) {
+      if (!pendingChanges.current.length) return;
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener("beforeunload", protectDraft);
+    return () => window.removeEventListener("beforeunload", protectDraft);
+  }, [storageStatus]);
+
   function changeDrafts(change: DraftChange) {
     setDrafts(change);
-    setStorageStatus("saving");
     pendingChanges.current.push(change);
-    if (!saving.current) void flushDraftChanges();
+    void flushDraftChanges();
   }
 
   async function flushDraftChanges() {
+    if (saving.current || !pendingChanges.current.length) return;
     saving.current = true;
+    setStorageStatus("saving");
     try {
-      while (pendingChanges.current.length) {
+      let stored: Draft[];
+      do {
         const batch = pendingChanges.current.slice();
-        await saveDraftChange((drafts) => batch.reduce((current, applyChange) => applyChange(current), drafts));
+        stored = await saveDraftChange((drafts) => batch.reduce((current, applyChange) => applyChange(current), drafts));
         pendingChanges.current.splice(0, batch.length);
-      }
-      setDrafts(loadDrafts());
+      } while (pendingChanges.current.length);
+      setDrafts(loadDrafts(stored));
       setStorageStatus("saved");
     } catch {
       setStorageStatus("unavailable");
@@ -1057,6 +1101,8 @@ export default function Prototype() {
     active: active.quote,
     resumeAt: active.resumeAt,
     storageStatus,
+    online,
+    retryDraftSave: () => { void flushDraftChanges(); },
     priceBook,
     savePrice: async (entry) => {
       await savePriceEntry(entry);
@@ -1086,12 +1132,11 @@ export default function Prototype() {
     update: (changes) => {
       const resumeAt = editedSection.current;
       changeDrafts((current) => {
-        const previous = current.find((draft) => draft.id === activeId);
-        if (!previous) return current;
+        const previous = current.find((draft) => draft.id === active.id) ?? active;
         const patch = typeof changes === "function" ? changes(previous.quote) : changes;
         return [
           { ...previous, resumeAt: resumeAt ?? previous.resumeAt, quote: { ...previous.quote, ...patch } },
-          ...current.filter((draft) => draft.id !== activeId),
+          ...current.filter((draft) => draft.id !== active.id),
         ];
       });
     },

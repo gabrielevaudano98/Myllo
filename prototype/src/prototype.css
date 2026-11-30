@@ -32,6 +32,30 @@
   letter-spacing: -.06em;
 }
 
+.myllo-toolbar:has(.myllo-storage-retry) {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+
+.myllo-toolbar .myllo-storage-retry {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  display: grid;
+  align-content: center;
+  min-height: var(--myllo-min-target);
+  padding: 3px 7px;
+  border: 1px solid currentColor;
+  border-radius: var(--myllo-button-radius);
+  background: var(--myllo-white);
+  color: var(--myllo-error);
+  font-size: 12px;
+  line-height: 1.18;
+}
+
+.myllo-toolbar .myllo-storage-retry:hover {
+  background: var(--myllo-stone);
+}
+
 .myllo-screen button,
 .myllo-toolbar button {
   color: inherit;
@@ -241,6 +265,22 @@
   border-radius: 12px;
   background: var(--myllo-stone);
   text-align: center;
+}
+
+.myllo-save-status {
+  color: var(--myllo-muted);
+  font-size: 14px;
+}
+
+.myllo-save-status[data-state="unavailable"] {
+  padding: 10px 12px;
+  border-inline-start: 2px solid var(--myllo-error);
+  background: var(--myllo-stone);
+  color: var(--myllo-error);
+}
+
+.myllo-inner .myllo-format-help {
+  margin: 0 0 14px;
 }
 
 .myllo-inner > h1 {

@@ -74,28 +74,40 @@ function isDraft(value: unknown): value is Omit<Draft, "resumeAt"> & { resumeAt?
     ));
 }
 
-export function loadDrafts(): Draft[] {
-  try {
-    const saved = localStorage.getItem(draftKey);
-    if (saved) {
-      const value: unknown = JSON.parse(saved);
-      const drafts = Array.isArray(value) ? value.filter(isDraft) : [];
-      if (drafts.length) return drafts.map(({ id, quote, resumeAt }) => ({
-        id,
-        quote,
-        resumeAt: typeof resumeAt === "string" ? resumeAt : undefined,
-      }));
-    }
-  } catch {
-    // The sample remains available when local storage cannot be opened.
-  }
+function sampleDrafts(): Draft[] {
   return [{ id: "myllo-example-quote", quote: exampleQuote() }];
 }
 
-export async function saveDraftChange(change: DraftChange): Promise<void> {
+function readDrafts(): Draft[] {
+  const saved = localStorage.getItem(draftKey);
+  if (saved === null) return sampleDrafts();
+
+  const value: unknown = JSON.parse(saved);
+  if (!Array.isArray(value)) throw new Error("Invalid draft storage");
+  if (!value.length) return sampleDrafts();
+
+  const drafts = value.filter(isDraft);
+  if (!drafts.length) throw new Error("No readable drafts in storage");
+  return drafts.map(({ id, quote, resumeAt }) => ({
+    id,
+    quote,
+    resumeAt: typeof resumeAt === "string" ? resumeAt : undefined,
+  }));
+}
+
+export function loadDrafts(fallback?: Draft[]): Draft[] {
+  try {
+    return readDrafts();
+  } catch {
+    return fallback ?? sampleDrafts();
+  }
+}
+
+export async function saveDraftChange(change: DraftChange): Promise<Draft[]> {
   function save() {
-    const drafts = change(loadDrafts());
+    const drafts = change(readDrafts());
     localStorage.setItem(draftKey, JSON.stringify(drafts));
+    return drafts;
   }
 
   // Serialize the read and write across tabs that share the same storage.
