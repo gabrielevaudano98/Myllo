@@ -1,0 +1,200 @@
+\set ON_ERROR_STOP on
+\set a 'aaaaaaaa-0000-4000-8000-000000000001'
+\set b 'bbbbbbbb-0000-4000-8000-000000000002'
+\set contact '10000000-0000-4000-8000-000000000001'
+\set contact_b '10000000-0000-4000-8000-000000000002'
+\set contact_a '10000000-0000-4000-8000-000000000003'
+\set site '20000000-0000-4000-8000-000000000001'
+\set deal '30000000-0000-4000-8000-000000000001'
+\set quote '40000000-0000-4000-8000-000000000001'
+\set note '50000000-0000-4000-8000-000000000001'
+\set attachment '60000000-0000-4000-8000-000000000001'
+
+-- The request context is scoped to one transaction, including on a reused connection.
+BEGIN;
+SET LOCAL ROLE myllo_app;
+SELECT set_config('myllo.user_id', 'actor-a', true),
+       set_config('myllo.workspace_id', :'a', true);
+COMMIT;
+DO $$
+BEGIN
+    IF nullif(current_setting('myllo.user_id', true), '') IS NOT NULL
+       OR nullif(current_setting('myllo.workspace_id', true), '') IS NOT NULL THEN
+        RAISE EXCEPTION 'Request context escaped its transaction';
+    END IF;
+END;
+$$;
+
+BEGIN;
+
+CREATE SCHEMA myllo_test;
+GRANT USAGE ON SCHEMA myllo_test TO myllo_app;
+
+CREATE FUNCTION myllo_test.assert_true(condition boolean, scenario text)
+RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    IF condition IS DISTINCT FROM true THEN
+        RAISE EXCEPTION 'Failed: %', scenario;
+    END IF;
+    RAISE NOTICE 'OK: %', scenario;
+END;
+$$;
+
+CREATE FUNCTION myllo_test.expect_error(statement text, expected_state text, scenario text)
+RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    BEGIN
+        EXECUTE statement;
+    EXCEPTION WHEN OTHERS THEN
+        IF SQLSTATE <> expected_state THEN RAISE; END IF;
+        RAISE NOTICE 'OK: %', scenario;
+        RETURN;
+    END;
+    RAISE EXCEPTION 'Expected SQLSTATE %: %', expected_state, scenario;
+END;
+$$;
+
+SELECT myllo_test.assert_true(
+    (SELECT count(*) FROM myllo_meta.schema_migrations) = 2, 'both migration versions recorded once'
+);
+
+INSERT INTO myllo.workspaces (id, name) VALUES (:'a', 'Attività A'), (:'b', 'Attività B');
+INSERT INTO myllo.workspace_members (workspace_id, user_id, role) VALUES
+    (:'a', 'actor-a', 'owner'), (:'b', 'actor-b', 'owner'),
+    (:'a', 'viewer-a', 'viewer'), (:'a', 'actor-both', 'editor'), (:'b', 'actor-both', 'editor');
+
+INSERT INTO myllo.contacts (workspace_id, id, name) VALUES
+    (:'a', :'contact', 'Cliente A'), (:'b', :'contact', 'Cliente B'),
+    (:'a', :'contact_a', 'Altro cliente A'), (:'b', :'contact_b', 'Altro cliente B');
+INSERT INTO myllo.sites (workspace_id, id, contact_id, name) VALUES
+    (:'a', :'site', :'contact', 'Appartamento A'), (:'b', :'site', :'contact', 'Appartamento B');
+INSERT INTO myllo.deals (workspace_id, id, contact_id, site_id, title) VALUES
+    (:'a', :'deal', :'contact', :'site', 'Interni A'), (:'b', :'deal', :'contact', :'site', 'Interni B');
+INSERT INTO myllo.price_entries (workspace_id, name, category, unit, rate_cents) VALUES
+    (:'a', 'Pareti A', 'Tinteggiatura', 'm²', 1250), (:'b', 'Pareti B', 'Tinteggiatura', 'm²', 1550);
+INSERT INTO myllo.quotes (workspace_id, id, contact_id, site_id, deal_id, kind, title, draft_payload) VALUES
+    (:'a', :'quote', :'contact', :'site', :'deal', 'misura', 'Bozza A', '{"notes":"Nota A"}'),
+    (:'b', :'quote', :'contact', :'site', :'deal', 'misura', 'Bozza B', '{"notes":"Nota B"}');
+INSERT INTO myllo.notes (workspace_id, id, quote_id, body) VALUES
+    (:'a', :'note', :'quote', 'Campione A'), (:'b', :'note', :'quote', 'Campione B');
+INSERT INTO myllo.attachments (workspace_id, id, note_id, file_name) VALUES
+    (:'a', :'attachment', :'note', 'campione-a.jpg'), (:'b', :'attachment', :'note', 'campione-b.jpg');
+INSERT INTO myllo.quote_revisions (workspace_id, quote_id, version, document) VALUES
+    (:'a', :'quote', 1, '{"title":"Bozza A","total":113490,"lines":[{"title":"Lavori","cents":113490}]}'),
+    (:'b', :'quote', 1, '{"title":"Bozza B","total":122550,"lines":[{"title":"Lavori","cents":122550}]}');
+
+SET LOCAL ROLE myllo_app;
+SELECT myllo_test.assert_true(
+    (SELECT count(*) FROM myllo.workspaces) = 0
+    AND (SELECT count(*) FROM myllo.contacts) = 0
+    AND (SELECT count(*) FROM myllo.attachments) = 0,
+    'no business data without a verified request context'
+);
+
+SELECT set_config('myllo.user_id', 'actor-a', true),
+       set_config('myllo.workspace_id', :'a', true);
+SELECT myllo_test.assert_true(
+    (SELECT count(*) FROM myllo.workspaces) = 1
+    AND (SELECT count(*) FROM myllo.workspace_members) = 1
+    AND (SELECT name FROM myllo.contacts WHERE id = :'contact') = 'Cliente A'
+    AND (SELECT name FROM myllo.price_entries) = 'Pareti A'
+    AND (SELECT title FROM myllo.quotes) = 'Bozza A'
+    AND (SELECT body FROM myllo.notes) = 'Campione A'
+    AND (SELECT storage_key FROM myllo.attachments) = :'a' || '/' || :'attachment'
+    AND (SELECT total_cents FROM myllo.quote_revisions) = 113490,
+    'actor A reads only A, even when record IDs are identical across businesses'
+);
+SELECT myllo_test.assert_true(
+    EXISTS (
+        SELECT 1
+        FROM myllo.quotes AS quote
+        JOIN myllo.contacts AS contact ON (contact.workspace_id, contact.id) = (quote.workspace_id, quote.contact_id)
+        JOIN myllo.sites AS site ON (site.workspace_id, site.id) = (quote.workspace_id, quote.site_id)
+        JOIN myllo.deals AS deal ON (deal.workspace_id, deal.id) = (quote.workspace_id, quote.deal_id)
+        WHERE quote.title = 'Bozza A' AND contact.name = 'Cliente A' AND site.name = 'Appartamento A'
+          AND deal.title = 'Interni A'
+    ),
+    'quote links back to its contact, work site and deal'
+);
+
+WITH changed AS (
+    UPDATE myllo.contacts SET name = 'Scrittura estranea' WHERE workspace_id = :'b' RETURNING id
+)
+SELECT myllo_test.assert_true((SELECT count(*) FROM changed) = 0, 'cross-workspace update touches no rows');
+
+SELECT myllo_test.expect_error(
+    format('INSERT INTO myllo.contacts (workspace_id, name) VALUES (%L, %L)', :'b', 'Estraneo'),
+    '42501', 'new rows cannot be assigned to another workspace'
+);
+SELECT myllo_test.expect_error(
+    format('INSERT INTO myllo.sites (workspace_id, contact_id, name) VALUES (%L, %L, %L)', :'a', :'contact_b', 'Collegamento estraneo'),
+    '23503', 'foreign key cannot attach another workspace’s contact'
+);
+SELECT myllo_test.expect_error(
+    format(
+        'INSERT INTO myllo.quotes (workspace_id, contact_id, site_id, kind) VALUES (%L, %L, %L, %L)',
+        :'a', :'contact_a', :'site', 'misura'
+    ),
+    '23503', 'site must belong to the quote contact'
+);
+SELECT myllo_test.expect_error(
+    'UPDATE myllo.workspace_members SET role = ''owner''',
+    '42501', 'the app role cannot promote a member'
+);
+SELECT myllo_test.expect_error(
+    'DELETE FROM myllo.quote_revisions',
+    '42501', 'the app role cannot delete issued snapshots'
+);
+SELECT myllo_test.expect_error(
+    'UPDATE myllo.quote_revisions SET document = ''{}''',
+    '42501', 'the app role cannot rewrite issued snapshots'
+);
+
+UPDATE myllo.quotes SET title = 'Bozza A aggiornata';
+INSERT INTO myllo.quote_revisions (workspace_id, quote_id, version, document)
+VALUES (:'a', :'quote', 2, '{"title":"Bozza A aggiornata","total":117450,"lines":[{"title":"Lavori","cents":117450}]}');
+SELECT myllo_test.assert_true(
+    (SELECT title FROM myllo.quotes) = 'Bozza A aggiornata'
+    AND (SELECT total_cents FROM myllo.quote_revisions WHERE version = 1) = 113490
+    AND (SELECT total_cents FROM myllo.quote_revisions WHERE version = 2) = 117450,
+    'an updated draft and next revision preserve the original figure'
+);
+
+SELECT set_config('myllo.workspace_id', :'b', true);
+SELECT myllo_test.assert_true(
+    (SELECT count(*) FROM myllo.contacts) = 0 AND (SELECT count(*) FROM myllo.quotes) = 0,
+    'selecting B cannot grant actor A access without membership'
+);
+
+SELECT set_config('myllo.user_id', 'actor-b', true);
+SELECT myllo_test.assert_true(
+    (SELECT name FROM myllo.contacts WHERE id = :'contact') = 'Cliente B'
+    AND (SELECT title FROM myllo.quotes) = 'Bozza B'
+    AND (SELECT total_cents FROM myllo.quote_revisions) = 122550
+    AND (SELECT file_name FROM myllo.attachments) = 'campione-b.jpg',
+    'changing account selects B without leaking A or overwriting B'
+);
+
+SELECT set_config('myllo.user_id', 'actor-both', true), set_config('myllo.workspace_id', :'a', true);
+SELECT myllo_test.assert_true(
+    (SELECT count(*) FROM myllo.workspaces) = 2 AND (SELECT title FROM myllo.quotes) = 'Bozza A aggiornata',
+    'a member of both businesses accesses records only in the selected one'
+);
+SELECT set_config('myllo.workspace_id', :'b', true);
+SELECT myllo_test.assert_true(
+    (SELECT title FROM myllo.quotes) = 'Bozza B',
+    'the same member can switch active businesses'
+);
+
+SELECT set_config('myllo.user_id', 'viewer-a', true), set_config('myllo.workspace_id', :'a', true);
+SELECT myllo_test.assert_true((SELECT title FROM myllo.quotes) = 'Bozza A aggiornata', 'viewer can read A');
+WITH changed AS (
+    UPDATE myllo.price_entries SET rate_cents = 1 RETURNING id
+)
+SELECT myllo_test.assert_true((SELECT count(*) FROM changed) = 0, 'viewer cannot update prices');
+SELECT myllo_test.expect_error(
+    format('INSERT INTO myllo.notes (workspace_id, body) VALUES (%L, %L)', :'a', 'Nota vietata'),
+    '42501', 'viewer cannot create notes'
+);
+
+ROLLBACK;
