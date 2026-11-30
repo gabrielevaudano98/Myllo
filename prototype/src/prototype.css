@@ -301,6 +301,48 @@
   margin-top: 18px;
 }
 
+.myllo-import-book,
+.myllo-import-columns {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.myllo-import-book {
+  margin-top: 14px;
+}
+
+.myllo-import-columns {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.myllo-import-columns legend {
+  margin-bottom: 10px;
+  font-weight: 600;
+}
+
+.myllo-file-name,
+.myllo-import-rows li {
+  overflow-wrap: anywhere;
+}
+
+.myllo-import-rows {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--myllo-rule);
+  list-style: none;
+}
+
+.myllo-import-rows li {
+  display: grid;
+  gap: 4px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--myllo-rule);
+  font-size: 14px;
+}
+
 .myllo-client-quotes {
   display: grid;
   margin: 0;
