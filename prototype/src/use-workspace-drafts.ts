@@ -7,9 +7,9 @@ export type StorageStatus = "saved" | "saving" | "unavailable" | "conflict";
 export type ConnectedDrafts = { api: WorkspaceApi; workspace: Workspace; initial: QuotePage };
 
 function summarize(page: QuotePage): Draft[] {
-  return page.quotes.map(({ id, title, client, kind, site }) => ({
+  return page.quotes.map(({ id, title, client, kind, site, contactId }) => ({
     id,
-    quote: { title, kind, client, site, rooms: [], notes: "", includes: "", excludes: "", amount: "" },
+    quote: { title, kind, client, site, clientId: contactId ?? undefined, rooms: [], notes: "", includes: "", excludes: "", amount: "" },
   }));
 }
 
@@ -114,7 +114,12 @@ export function useWorkspaceDrafts(connected?: ConnectedDrafts) {
     const row = rows.current.get(id);
     if (!row || connected?.workspace.role === "viewer") return;
     const patch = edit(row.draft);
-    queue({ ...row, draft: { ...row.draft, ...patch }, resumeAt: resumeAt ?? row.resumeAt });
+    const contactId = "clientId" in patch ? patch.clientId ?? null : row.contactId;
+    const retainLinks = contactId === row.contactId;
+    queue({
+      ...row, contactId, siteId: retainLinks ? row.siteId : null, dealId: retainLinks ? row.dealId : null,
+      draft: { ...row.draft, ...patch }, resumeAt: resumeAt ?? row.resumeAt,
+    });
   }
 
   async function open(id: string) {

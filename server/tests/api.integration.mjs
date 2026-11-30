@@ -13,7 +13,7 @@ const b = "bbbbbbbb-0000-4000-8000-000000000002";
 const quoteId = "40000000-0000-4000-8000-000000000001";
 const issuer = "https://auth.example.test";
 
-test("signed accounts save isolated drafts using the same PostgreSQL connection", async () => {
+test("signed accounts save isolated drafts, contacts and prices using the same PostgreSQL connection", async () => {
   assert.ok(process.env.MYLLO_TEST_DATABASE_URL, "MYLLO_TEST_DATABASE_URL must point to the test-only role");
   const pool = new Pool({ connectionString: process.env.MYLLO_TEST_DATABASE_URL, max: 1 });
   const admin = new Pool();
@@ -40,12 +40,12 @@ test("signed accounts save isolated drafts using the same PostgreSQL connection"
     const quotes = (workspace) => `/api/workspaces/${workspace}/quotes`;
     const quote = (workspace) => `${quotes(workspace)}/${quoteId}`;
 
-    async function request(path, auth, draft, expectedStatus = 200) {
+    async function request(path, auth, draft, expectedStatus = 200, method = "PUT") {
       const headers = auth ? { Authorization: `Bearer ${auth}` } : {};
       const result = draft === undefined
         ? await fetch(baseUrl + path, { headers })
         : await fetch(baseUrl + path, {
-          method: "PUT",
+          method,
           headers: { ...headers, "Content-Type": "application/json" },
           body: JSON.stringify(draft),
         });
@@ -109,6 +109,62 @@ test("signed accounts save isolated drafts using the same PostgreSQL connection"
     assert.equal(rest.quotes.length, 2);
     assert.equal(rest.nextCursor, null);
     assert.equal(new Set([...start.quotes, ...rest.quotes].map(({ id }) => id)).size, 52);
+
+    const contacts = (ws) => `/api/workspaces/${ws}/contacts`;
+    const prices = (ws) => `/api/workspaces/${ws}/price-entries`;
+    const originalA = (await request(contacts(a), viewer)).contacts[0];
+    assert.equal(originalA.name, "Cliente A");
+    assert.deepEqual(await request(contacts(a), bob, undefined, 404), { error: "not_found" });
+    const edit = { name: "Ragione sociale A", email: "alba@example.test", phone: "+39 000 000", expected: originalA };
+    assert.deepEqual(await request(`${contacts(a)}/${contactId}`, viewer, edit, 403), { error: "read_only" });
+    assert.deepEqual(await request(`${contacts(b)}/${contactId}`, bob, edit, 404), { error: "not_found" });
+    const { contact: renamed } = await request(`${contacts(a)}/${contactId}`, alice, edit);
+    assert.equal(renamed.email, edit.email);
+    assert.equal(renamed.phone, edit.phone);
+    assert.deepEqual(await request(`${contacts(a)}/${contactId}`, alice, { ...edit, name: "Vecchio aggiornamento" }, 409),
+      { error: "catalog_conflict" });
+    const [duplicate, added] = await Promise.all([
+      request(contacts(a), alice, { name: "Nuovo cliente" }, 200, "POST"),
+      request(contacts(a), alice, { name: " nuovo   Cliente " }, 200, "POST"),
+    ]);
+    assert.equal(duplicate.contact.id, added.contact.id);
+    assert.deepEqual((await request(contacts(b), bob)).contacts.map(({ name }) => name), ["Cliente B"]);
+    assert.deepEqual((await request(`${quotes(a)}?contactId=${contactId}`, alice)).quotes.map(({ id }) => id), [quoteId]);
+    assert.equal((await request(quote(a), alice)).quote.draft.client, "Cliente A");
+
+    const idPrice = "50000000-0000-4000-8000-000000000001";
+    const price = { id: idPrice, name: "Finitura manuale", category: "Finiture", unit: "m²", rate: "12,5" };
+    const save = { entry: price, expected: null };
+    assert.deepEqual(await request(`${prices(a)}/${idPrice}`, viewer, save, 403), { error: "read_only" });
+    const { entry } = await request(`${prices(a)}/${idPrice}`, alice, save);
+    assert.equal(entry.rate, "12,50");
+    assert.deepEqual(await request(`${prices(a)}/${idPrice}`, alice, save), { entry });
+    assert.deepEqual(await request(prices(a), bob, undefined, 404), { error: "not_found" });
+    assert.deepEqual(await request(`${prices(b)}/${idPrice}`, bob, { entry, expected: entry }, 404), { error: "not_found" });
+    assert.deepEqual(await request(prices(b), bob), { entries: [] });
+    await request(`${prices(a)}/${idPrice}`, alice, { entry: { ...entry, rate: "15" }, expected: entry });
+    assert.deepEqual(await request(`${prices(a)}/${idPrice}`, alice, { entry: { ...entry, rate: "17" }, expected: entry }, 409),
+      { error: "catalog_conflict" });
+    assert.equal((await request(prices(a), viewer)).entries.find(({ id }) => id === idPrice).rate, "15,00");
+    assert.equal((await request(quote(a), alice)).quote.draft.amount, "480,50");
+
+    const batch = { entries: [
+      { ...price, name: "voce senza prezzo", rate: "23" },
+      { ...price, name: "Lavorazione importata", rate: "25" },
+      { ...price, name: "lavorazione  importata", rate: "99" },
+      { ...price, rate: "99" },
+    ] };
+    const importPath = `${prices(a)}/import`;
+    assert.deepEqual(await request(importPath, viewer, batch, 403, "POST"), { error: "read_only" });
+    assert.deepEqual(await request(importPath, bob, batch, 404, "POST"), { error: "not_found" });
+    const imported = await request(importPath, alice, batch, 200, "POST");
+    assert.equal(imported.count, 2);
+    assert.equal(imported.entries.find(({ name }) => name === "Voce senza prezzo").rate, "23,00");
+    assert.equal(imported.entries.find(({ name }) => name === "Lavorazione importata").rate, "25,00");
+    assert.equal(imported.entries.find(({ id }) => id === idPrice).rate, "15,00");
+    assert.equal((await request(importPath, alice, batch, 200, "POST")).count, 0);
+    assert.deepEqual(await request(importPath, alice, { entries: [{ ...price, rate: "-1" }] }, 400, "POST"),
+      { error: "invalid_catalog_entry" });
     assert.deepEqual(failures, []);
   } finally {
     if (api.listening) await new Promise((resolve, reject) => api.close((error) => error ? reject(error) : resolve()));

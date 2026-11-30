@@ -1,4 +1,4 @@
-export type QuoteClient = { id: string; name: string };
+export type QuoteClient = { id: string; name: string; email?: string; phone?: string };
 
 export const clientKey = "myllo-prototype-clients-v1";
 

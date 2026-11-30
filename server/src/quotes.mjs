@@ -11,19 +11,21 @@ export function isUuid(value) {
   return typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 }
 
-export async function listQuotes(db, workspace, after) {
+export async function listQuotes(db, workspace, after, contactId) {
   if (after !== null && !isUuid(after)) throw new HttpError(400, "invalid_cursor");
+  if (contactId !== null && !isUuid(contactId)) throw new HttpError(400, "invalid_reference");
   const { rows } = await db.query(`
     SELECT ${quoteColumns}, coalesce(draft_payload ->> 'client', '') AS client,
            coalesce(draft_payload ->> 'site', '') AS site
     FROM myllo.quotes
-    WHERE workspace_id = $1
+    WHERE workspace_id = $1 AND ($4::uuid IS NULL OR contact_id = $4)
       AND ($2::uuid IS NULL OR (created_at, id) < (
         SELECT created_at, id FROM myllo.quotes WHERE workspace_id = $1 AND id = $2
+          AND ($4::uuid IS NULL OR contact_id = $4)
       ))
     ORDER BY created_at DESC, id DESC
     LIMIT $3
-  `, [workspace, after, pageSize + 1]);
+  `, [workspace, after, pageSize + 1, contactId]);
   const quotes = rows.slice(0, pageSize);
   return { quotes, nextCursor: rows.length > pageSize ? quotes.at(-1).id : null };
 }

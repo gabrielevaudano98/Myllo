@@ -1,5 +1,5 @@
 import type { CellValue, Row, Sheet, SheetData } from "read-excel-file/browser";
-import { changePriceBook, type PriceCategory, type PriceEntry, type PriceUnit } from "./price-book.ts";
+import { changePriceBook, priceKey, type PriceCategory, type PriceEntry, type PriceUnit } from "./price-book.ts";
 import { hundredths } from "./pricing.ts";
 
 export const priceImportColumns = { name: "Descrizione", unit: "Unità di misura", rate: "Prezzo unitario" } as const;
@@ -30,10 +30,6 @@ const unitAliases: Record<PriceUnit, string[]> = {
 
 function normalized(value: string) {
   return value.normalize("NFKD").toLocaleLowerCase("it-IT").replace(/[^a-z0-9]/g, "");
-}
-
-function priceKey({ name, unit }: Pick<PriceEntry, "name" | "unit">) {
-  return `${name.trim().replace(/\s+/g, " ").normalize("NFKC").toLocaleLowerCase("it-IT")}|${unit}`;
 }
 
 function isBlank(cell?: CellValue | null) {

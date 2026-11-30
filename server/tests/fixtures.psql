@@ -25,6 +25,8 @@ INSERT INTO myllo.workspace_members (workspace_id, user_id, role) VALUES
 INSERT INTO myllo.contacts (workspace_id, id, name) VALUES
     ('aaaaaaaa-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'Cliente A'),
     ('bbbbbbbb-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', 'Cliente B');
+INSERT INTO myllo.price_entries (workspace_id, name, category, unit) VALUES
+    ('aaaaaaaa-0000-4000-8000-000000000001', 'Voce senza prezzo', 'Finiture', 'm²');
 
 INSERT INTO myllo.quotes (workspace_id, title, kind, created_at)
 SELECT 'aaaaaaaa-0000-4000-8000-000000000001', 'Storico ' || example, 'corpo',
