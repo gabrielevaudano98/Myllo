@@ -1,7 +1,7 @@
 import "@fontsource/work-sans/latin-400.css";
 import "@fontsource/work-sans/latin-600.css";
 import "@fontsource/newsreader/latin-500.css";
-import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
 import { IconArrowLeft, IconChevronRight, IconFileDownload, IconFileText, IconLock, IconPlus, IconRulerMeasure, IconTag } from "@tabler/icons-react";
 import { FlowStack, KeyboardInput, KeyboardTextarea, MobileScroll, useFlow, useKeyboard, type FlowControls, type FlowScreen } from "./mobile";
 import {
@@ -15,11 +15,13 @@ import { formatMoney, hundredths } from "./pricing";
 type QuoteState = {
   drafts: Draft[];
   active: Quote;
+  resumeAt?: string;
   storageStatus: "saved" | "saving" | "unavailable";
   priceBook: PriceEntry[];
   savePrice: (entry: PriceEntry) => void;
   create: (kind: QuoteKind) => void;
   open: (id: string) => void;
+  rememberSection: (section: string) => void;
   update: (changes: Partial<Quote> | ((quote: Quote) => Partial<Quote>)) => void;
 };
 
@@ -45,7 +47,7 @@ function Toolbar({ onBack }: { onBack?: () => void }) {
 }
 
 function toolbar(flow: FlowControls) {
-  return <Toolbar onBack={() => flow.canGoBack ? flow.pop() : flow.replace(homeScreen)} />;
+  return <Toolbar onBack={flow.canGoBack ? flow.pop : undefined} />;
 }
 
 function Screen({ id, className = "", children }: { id: string; className?: string; children: ReactNode }) {
@@ -64,13 +66,19 @@ function draftTitle(quote: Quote) {
   return quote.title.trim() || `Preventivo a ${quote.kind}`;
 }
 
-function DraftButton({ draft }: { draft: Draft }) {
+function DraftButton({ draft, ready }: { draft: Draft; ready?: boolean }) {
   const flow = useFlow();
   const { open } = useQuote();
   return (
     <button className="myllo-draft" type="button" onClick={() => { open(draft.id); flow.push(editorScreen); }}>
       <span className="myllo-icon-tile"><IconFileText size={21} stroke={1.65} aria-hidden="true" /></span>
-      <span><strong>{draftTitle(draft.quote)}</strong><small>Riprendi bozza</small></span>
+      <span>
+        <strong>{draftTitle(draft.quote)}</strong>
+        {ready === undefined ? <small>Riprendi bozza</small> : <>
+          <small>{draft.quote.client.trim() || "Cliente da aggiungere"} · A {draft.quote.kind}</small>
+          <span className="myllo-draft-status">{ready ? "Pronta per l’anteprima" : "Da completare"}</span>
+        </>}
+      </span>
       <IconChevronRight size={18} stroke={1.7} aria-hidden="true" />
     </button>
   );
@@ -101,22 +109,61 @@ function Start() {
           </button>
         ))}
       </div>
-      {drafts[0] && <section className="myllo-recent" aria-label="Ultima bozza"><DraftButton draft={drafts[0]} /></section>}
+      <section className="myllo-recent" aria-label="Preventivi salvati">
+        <div className="myllo-drafts-heading">
+          <h2>Ultima bozza</h2>
+          <button className="myllo-quiet-button" type="button" onClick={() => flow.push(homeScreen)}>Tutti i preventivi</button>
+        </div>
+        {drafts[0] && <DraftButton draft={drafts[0]} />}
+      </section>
       <PriceBookLink />
     </Screen>
   );
 }
 
+function searchText(value: string) {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("it-IT");
+}
+
+const draftFilters = [
+  { value: "tutte", label: "Tutte" },
+  { value: "incomplete", label: "Da completare" },
+  { value: "pronte", label: "Pronte" },
+] as const;
+
 function Home() {
   const flow = useFlow();
   const { drafts } = useQuote();
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<typeof draftFilters[number]["value"]>("tutte");
+  const terms = searchText(query).trim().split(/\s+/).filter(Boolean);
+  const results = drafts.flatMap((draft) => {
+    const haystack = searchText(`${draftTitle(draft.quote)} ${draft.quote.client}`);
+    if (!terms.every((term) => haystack.includes(term))) return [];
+    const ready = validateQuote(draft.quote) === null;
+    return filter === "tutte" || ready === (filter === "pronte") ? [{ draft, ready }] : [];
+  });
+
   return (
-    <Screen id="home" className="myllo-inner">
-      <h1>Preventivi</h1>
-      <button className="myllo-primary" type="button" onClick={() => flow.replace(startScreen)}>Nuovo preventivo</button>
-      <PriceBookLink />
-      <h2>Bozze</h2>
-      {drafts.map((draft) => <DraftButton key={draft.id} draft={draft} />)}
+    <Screen id="home" className="myllo-inner myllo-drafts">
+      <div className="myllo-drafts-heading">
+        <h1>Preventivi</h1>
+        <button className="myllo-quiet-button" type="button" onClick={flow.pop}>
+          <IconPlus size={18} stroke={1.8} aria-hidden="true" /> Nuovo preventivo
+        </button>
+      </div>
+      <Field label="Cerca preventivi" value={query} placeholder="Cliente o lavoro" onChange={setQuery} />
+      <div className="myllo-formats myllo-draft-filters" role="group" aria-label="Stato del preventivo">
+        {draftFilters.map(({ value, label }) => (
+          <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>
+        ))}
+      </div>
+      {results.length ? <ul className="myllo-draft-list" aria-label="Bozze recenti">
+        {results.map(({ draft, ready }) => <li key={draft.id}><DraftButton draft={draft} ready={ready} /></li>)}
+      </ul> : <div className="myllo-draft-empty">
+        <p role="status">Nessun preventivo trovato.</p>
+        <button className="myllo-quiet-button" type="button" onClick={() => { setQuery(""); setFilter("tutte"); }}>Mostra tutte le bozze</button>
+      </div>}
     </Screen>
   );
 }
@@ -290,7 +337,7 @@ function RoomEditor({ room, index, onUpdate, onRemove }: { room: Room; index: nu
   ] as const;
 
   return (
-    <fieldset className="myllo-room">
+    <fieldset className="myllo-room" data-quote-section={`ambiente:${room.id}`}>
       <legend>Ambiente {index + 1}</legend>
       <Field label="Nome ambiente" value={room.name} onChange={(name) => onUpdate({ name })} />
       <div className="myllo-surface-field">
@@ -365,7 +412,7 @@ function WorkItems() {
   }
 
   return (
-    <section className="myllo-editor-section" aria-label="Lavorazioni aggiuntive">
+    <section className="myllo-editor-section" aria-label="Lavorazioni aggiuntive" data-quote-section="lavorazioni">
       <h2>Lavorazioni aggiuntive</h2>
       {active.workItems?.map((item) => <WorkItemEditor key={item.id} item={item}
         onUpdate={(changes) => update((quote) => ({ workItems: quote.workItems?.map((saved) => saved.id === item.id ? { ...saved, ...changes } : saved) }))}
@@ -383,7 +430,9 @@ function WorkItems() {
 
 function Editor() {
   const flow = useFlow();
-  const { active, update, storageStatus } = useQuote();
+  const { active, resumeAt, rememberSection, update, storageStatus } = useQuote();
+  const [initialSection] = useState(resumeAt);
+  const form = useRef<HTMLFormElement>(null);
   const [error, setError] = useState("");
   const quote = active;
   const storageMessage = {
@@ -391,6 +440,26 @@ function Editor() {
     saving: "Salvataggio in corso…",
     unavailable: "Salvataggio locale non disponibile",
   }[storageStatus];
+
+  useLayoutEffect(() => {
+    if (!initialSection || initialSection === "dati") return;
+    const sections = form.current?.querySelectorAll<HTMLElement>("[data-quote-section]");
+    const target = Array.from(sections ?? []).find((section) => section.dataset.quoteSection === initialSection);
+    const viewport = target?.closest<HTMLElement>(".mobile-scroll");
+    if (!target || !viewport) return;
+
+    const bounds = viewport.getBoundingClientRect();
+    if (!bounds.height) return;
+    // The phone preview can be scaled. Move only the editor's scroll area.
+    const distance = target.getBoundingClientRect().top - bounds.top;
+    viewport.scrollTop += distance * viewport.offsetHeight / bounds.height;
+  }, [initialSection]);
+
+  function trackSection(event: SyntheticEvent) {
+    if (!(event.target instanceof Element)) return;
+    const section = event.target.closest<HTMLElement>("[data-quote-section]")?.dataset.quoteSection;
+    if (section) rememberSection(section);
+  }
 
   function preview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -403,8 +472,8 @@ function Editor() {
     <Screen id="editor" className="myllo-inner">
       <h1>{quote.kind === "misura" ? "Preventivo a misura" : "Preventivo a corpo"}</h1>
       <p className="myllo-subtle">{storageMessage}</p>
-      <form className="myllo-form" onSubmit={preview} noValidate>
-        <div className="myllo-project-fields">
+      <form ref={form} className="myllo-form" onClickCapture={trackSection} onChangeCapture={trackSection} onSubmit={preview} noValidate>
+        <div className="myllo-project-fields" data-quote-section="dati">
           <Field label="Nome del lavoro" value={quote.title} placeholder="Tinteggiatura appartamento" onChange={(title) => update({ title })} />
           <Field label="Cliente" value={quote.client} placeholder="Nome o ragione sociale" onChange={(client) => update({ client })} />
         </div>
@@ -419,7 +488,7 @@ function Editor() {
                 onRemove={quote.rooms.length > 1 ? () => update((saved) => ({ rooms: saved.rooms.filter((item) => item.id !== room.id) })) : undefined}
               />
             ))}
-            <button className="myllo-secondary" type="button" onClick={() => {
+            <button className="myllo-secondary" type="button" data-quote-section="aggiungi-ambiente" onClick={() => {
               const id = crypto.randomUUID();
               update((saved) => ({ rooms: [...saved.rooms, newRoom(saved.rooms.length + 1, id)] }));
             }}>
@@ -427,15 +496,17 @@ function Editor() {
             </button>
           </>
         ) : (
-          <PriceField label="Importo a corpo (€)" actionLabel="Dal listino per il lavoro a corpo" value={quote.amount} unit="corpo" onChange={(amount) => update({ amount })} />
+          <div data-quote-section="importo">
+            <PriceField label="Importo a corpo (€)" actionLabel="Dal listino per il lavoro a corpo" value={quote.amount} unit="corpo" onChange={(amount) => update({ amount })} />
+          </div>
         )}
         <WorkItems />
-        <section className="myllo-editor-section" aria-label="Descrizione per il cliente">
+        <section className="myllo-editor-section" aria-label="Descrizione per il cliente" data-quote-section="descrizione">
           <h2>Descrizione per il cliente</h2>
           <Field multiline label="Lavorazioni incluse" value={quote.includes} onChange={(includes) => update({ includes })} />
           <Field multiline label="Esclusioni" value={quote.excludes} onChange={(excludes) => update({ excludes })} />
         </section>
-        <section className="myllo-editor-section myllo-private" aria-label="Note di lavoro">
+        <section className="myllo-editor-section myllo-private" aria-label="Note di lavoro" data-quote-section="note">
           <p><IconLock size={17} stroke={1.8} aria-hidden="true" /> Visibili solo a te</p>
           <Field multiline label="Note interne" value={quote.notes} placeholder="Supporto, tinta o campione" onChange={(notes) => update({ notes })} />
         </section>
@@ -503,7 +574,7 @@ function Preview() {
 
 const headerHeight = 54;
 const startScreen: FlowScreen = { id: "start", header: toolbar, headerHeight, render: () => <Start /> };
-const homeScreen: FlowScreen = { id: "home", header: () => <Toolbar />, headerHeight, render: () => <Home /> };
+const homeScreen: FlowScreen = { id: "home", header: toolbar, headerHeight, render: () => <Home /> };
 const editorScreen: FlowScreen = { id: "editor", header: toolbar, headerHeight, render: () => <Editor /> };
 const previewScreen: FlowScreen = { id: "preview", header: toolbar, headerHeight, render: () => <Preview /> };
 const priceBookScreen: FlowScreen = { id: "price-book", header: toolbar, headerHeight, render: () => <PriceBook /> };
@@ -523,6 +594,7 @@ export default function Prototype() {
   const [priceBook, setPriceBook] = useState(loadPriceBook);
   const pendingChanges = useRef<DraftChange[]>([]);
   const saving = useRef(false);
+  const editedSection = useRef<string>(undefined);
   const active = drafts.find((draft) => draft.id === activeId) ?? drafts[0];
 
   useEffect(() => {
@@ -560,30 +632,37 @@ export default function Prototype() {
   const state: QuoteState = {
     drafts,
     active: active.quote,
+    resumeAt: active.resumeAt,
     storageStatus,
     priceBook,
     savePrice: (entry) => setPriceBook(savePriceEntry(entry)),
     create: (kind) => {
       const draft = { id: crypto.randomUUID(), quote: newQuote(kind) };
+      editedSection.current = undefined;
       changeDrafts((current) => [draft, ...current]);
       setActiveId(draft.id);
     },
     open: (id) => {
+      editedSection.current = drafts.find((draft) => draft.id === id)?.resumeAt;
       setActiveId(id);
       changeDrafts((current) => {
         const draft = current.find((item) => item.id === id);
         return draft ? [draft, ...current.filter((item) => item.id !== id)] : current;
       });
     },
-    update: (changes) => changeDrafts((current) => {
-      const previous = current.find((draft) => draft.id === activeId);
-      if (!previous) return current;
-      const patch = typeof changes === "function" ? changes(previous.quote) : changes;
-      return [
-        { ...previous, quote: { ...previous.quote, ...patch } },
-        ...current.filter((draft) => draft.id !== activeId),
-      ];
-    }),
+    rememberSection: (section) => { editedSection.current = section; },
+    update: (changes) => {
+      const resumeAt = editedSection.current;
+      changeDrafts((current) => {
+        const previous = current.find((draft) => draft.id === activeId);
+        if (!previous) return current;
+        const patch = typeof changes === "function" ? changes(previous.quote) : changes;
+        return [
+          { ...previous, resumeAt: resumeAt ?? previous.resumeAt, quote: { ...previous.quote, ...patch } },
+          ...current.filter((draft) => draft.id !== activeId),
+        ];
+      });
+    },
   };
 
   return <QuoteContext.Provider value={state}><FlowStack initial={startScreen} /></QuoteContext.Provider>;
