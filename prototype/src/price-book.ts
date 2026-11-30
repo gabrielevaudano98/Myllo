@@ -17,7 +17,7 @@ const seeds: Omit<PriceEntry, "rate">[] = [
   { id: "porte", name: "Verniciatura porta", category: "Finiture", unit: "pz" },
 ];
 
-const priceBookKey = "myllo-prototype-price-book-v1";
+export const priceBookKey = "myllo-prototype-price-book-v1";
 
 function isPriceEntry(value: unknown): value is PriceEntry {
   if (!value || typeof value !== "object") return false;
@@ -41,11 +41,21 @@ export function loadPriceBook(): PriceEntry[] {
   return seeds.map((entry) => ({ ...entry, rate: "" }));
 }
 
-export function savePriceEntry(entry: PriceEntry): PriceEntry[] {
-  const entries = loadPriceBook();
-  const index = entries.findIndex((item) => item.id === entry.id);
-  if (index < 0) entries.push(entry);
-  else entries[index] = entry;
-  localStorage.setItem(priceBookKey, JSON.stringify(entries));
-  return entries;
+export async function changePriceBook<Result>(change: (current: PriceEntry[]) => { entries: PriceEntry[]; result: Result }) {
+  function save() {
+    const { entries, result } = change(loadPriceBook());
+    localStorage.setItem(priceBookKey, JSON.stringify(entries));
+    return result;
+  }
+
+  return navigator.locks ? navigator.locks.request(priceBookKey, save) : save();
+}
+
+export function savePriceEntry(entry: PriceEntry) {
+  return changePriceBook((entries) => {
+    const index = entries.findIndex((item) => item.id === entry.id);
+    if (index < 0) entries.push(entry);
+    else entries[index] = entry;
+    return { entries, result: undefined };
+  });
 }
