@@ -25,7 +25,9 @@ if (!["postgresql:", "postgres:"].includes(database.protocol) || !database.hostn
   throw new Error("The Myllo PostgreSQL URL must use verified TLS for remote hosts");
 }
 
-const verifyToken = neonVerifier(NEON_AUTH_BASE_URL, NEON_AUTH_JWKS_URL);
+const verifyToken = neonVerifier(NEON_AUTH_BASE_URL, NEON_AUTH_JWKS_URL, {
+  requireVerifiedEmail: process.env.MYLLO_REQUIRE_VERIFIED_EMAIL === "true",
+});
 const attachmentStore = objectStorageFromEnv(process.env);
 const pool = new Pool({ connectionString: MYLLO_DATABASE_URL, max: 10, connectionTimeoutMillis: 5000 });
 pool.on("error", () => console.error("Myllo database connection lost"));

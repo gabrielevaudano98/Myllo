@@ -1,23 +1,9 @@
-import { createAuthClient } from "@neon/auth";
-import { BetterAuthReactAdapter } from "@neon/auth/react/adapters";
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { KeyboardInput, MobileScroll, useKeyboard, useMobileDevice } from "./mobile";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import AccountAccess, { AccessPanel, accountReturnLink, createMylloAuth, removeAccountLinkFromAddress, type Account } from "./AccountAccess";
 import type { ConnectedDrafts } from "./use-workspace-drafts";
 import { ApiError, workspaceApi, type QuotePage, type Workspace, type WorkspaceApi } from "./workspace-api";
 
-type Account = { id: string; email: string };
 type RenderEditor = (connected: ConnectedDrafts, leave: () => void) => ReactNode;
-
-function AccessPanel({ title, children }: { title: string; children?: ReactNode }) {
-  const { device } = useMobileDevice();
-  return <MobileScroll className="app-screen myllo-screen myllo-access">
-    <main className="myllo-main" style={{ paddingTop: device.geometry.safeArea.top + 26 }}>
-      <span className="myllo-wordmark">Myllo</span>
-      <h1>{title}</h1>
-      {children}
-    </main>
-  </MobileScroll>;
-}
 
 function belongsTo(token: string, actor: string) {
   try {
@@ -58,10 +44,11 @@ function WorkspaceEntry({ api, workspace, leave, children }: {
 }
 
 export default function WorkspaceAccess({ authUrl, children }: { authUrl: string; children: RenderEditor }) {
-  const [auth] = useState(() => createAuthClient(authUrl, {
-    adapter: BetterAuthReactAdapter({ fetchOptions: { credentials: "include" } }),
-  }));
-  const [account, setAccount] = useState<Account | null>();
+  const emailFlows = import.meta.env.VITE_MYLLO_ACCOUNT_EMAILS === "true";
+  const [auth] = useState(() => createMylloAuth(authUrl));
+  const [returnLink, setReturnLink] = useState(accountReturnLink);
+  const [account, setAccount] = useState<Account | null | undefined>(() => emailFlows && returnLink?.kind === "reset" ? null : undefined);
+  const [unverifiedEmail, setUnverifiedEmail] = useState<string>();
   const [workspaces, setWorkspaces] = useState<Workspace[]>();
   const [selected, setSelected] = useState<Workspace>();
   const [sessionFailed, setSessionFailed] = useState(false);
@@ -70,7 +57,6 @@ export default function WorkspaceAccess({ authUrl, children }: { authUrl: string
   const [listAttempt, setListAttempt] = useState(0);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
-  const keyboard = useKeyboard();
   const actor = account?.id;
   const api = useMemo(() => actor ? workspaceApi(async () => {
     const result = await auth.getSession();
@@ -80,15 +66,26 @@ export default function WorkspaceAccess({ authUrl, children }: { authUrl: string
   }) : undefined, [actor, auth]);
 
   useEffect(() => {
+    if (returnLink) removeAccountLinkFromAddress();
+  }, [returnLink]);
+
+  useEffect(() => {
+    if (emailFlows && returnLink?.kind === "reset") return;
     let stopped = false;
     auth.getSession().then(({ data, error }) => {
       if (error) throw error;
-      if (!stopped) setAccount(data?.user ?? null);
+      if (stopped) return;
+      if (emailFlows && data?.user && !data.user.emailVerified) {
+        setUnverifiedEmail(data.user.email);
+        setAccount(null);
+      } else {
+        setAccount(data?.user ?? null);
+      }
     }).catch(() => {
       if (!stopped) setSessionFailed(true);
     });
     return () => { stopped = true; };
-  }, [auth, sessionAttempt]);
+  }, [auth, emailFlows, returnLink, sessionAttempt]);
 
   useEffect(() => {
     if (!api) return;
@@ -101,29 +98,6 @@ export default function WorkspaceAccess({ authUrl, children }: { authUrl: string
     return () => controller.abort();
   }, [api, listAttempt]);
 
-  async function signIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (pending) return;
-    const fields = new FormData(event.currentTarget);
-    const email = String(fields.get("email") ?? "").trim();
-    const password = String(fields.get("password") ?? "");
-    keyboard.hide();
-    setPending(true);
-    setMessage("");
-    try {
-      const result = await auth.signIn.email({ email, password, rememberMe: false });
-      if (!result.data?.user || result.error) {
-        setMessage("Accesso non riuscito. Controlla email e password.");
-        return;
-      }
-      setAccount(result.data.user);
-    } catch {
-      setMessage("Servizio di accesso non disponibile. Riprova.");
-    } finally {
-      setPending(false);
-    }
-  }
-
   async function signOut() {
     setPending(true);
     setMessage("");
@@ -133,6 +107,8 @@ export default function WorkspaceAccess({ authUrl, children }: { authUrl: string
       setSelected(undefined);
       setWorkspaces(undefined);
       setListFailed(false);
+      setReturnLink(undefined);
+      setUnverifiedEmail(undefined);
       setAccount(null);
     } catch {
       setMessage("Impossibile uscire. Riprova.");
@@ -163,16 +139,6 @@ export default function WorkspaceAccess({ authUrl, children }: { authUrl: string
     {message && <p className="myllo-error" role="alert">{message}</p>}
   </AccessPanel>;
 
-  return <AccessPanel title="Accedi a Myllo">
-    <form className="myllo-form" onSubmit={signIn}>
-      <label className="myllo-field">
-        <span>Email</span><KeyboardInput name="email" type="email" autoComplete="username" required />
-      </label>
-      <label className="myllo-field">
-        <span>Password</span><KeyboardInput name="password" type="password" autoComplete="current-password" required />
-      </label>
-      {message && <p className="myllo-error" role="alert">{message}</p>}
-      <button className="myllo-primary" type="submit" disabled={pending}>{pending ? "Accesso in corso…" : "Accedi"}</button>
-    </form>
-  </AccessPanel>;
+  return <AccountAccess auth={auth} emailFlows={emailFlows} link={emailFlows ? returnLink : undefined}
+    unverifiedEmail={unverifiedEmail} onAccount={setAccount} />;
 }

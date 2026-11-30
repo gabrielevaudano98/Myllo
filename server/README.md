@@ -16,6 +16,8 @@ node --env-file=.env src/start.mjs
 
 Il client ottiene il JWT dalla sessione dell’SDK Neon Auth e lo passa in `Authorization: Bearer …`. L’API verifica firma, algoritmi, emittente, destinatario e scadenza. Usa il soggetto del token per impostare il contesto SQL nella transazione e PostgreSQL controlla l’appartenenza all’attività. [Verifica JWT di Neon Auth](https://neon.com/docs/auth/guides/plugins/jwt)
 
+Imposta `MYLLO_REQUIRE_VERIFIED_EMAIL=true` quando la conferma è attiva per il branch. L’API richiede allora anche la dichiarazione firmata `emailVerified` nel JWT. [Configurazione delle email di accesso](../docs/email-account.md)
+
 ### Foto e campioni
 
 Per abilitare gli allegati, configura `MYLLO_PHOTO_BUCKET` con un bucket privato del branch Neon. Imposta `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY` nel server. Il client S3 usa SigV4 e richieste path-style. Il browser riceve i file dal backend autenticato. I byte restano nello storage e PostgreSQL conserva i metadati e la chiave generata. [Neon Object Storage](https://neon.com/docs/storage/get-started)

@@ -1,7 +1,7 @@
 import { createRemoteJWKSet, errors, jwtVerify } from "jose";
 import { HttpError } from "./http-error.mjs";
 
-export function tokenVerifier(issuer, keySet) {
+export function tokenVerifier(issuer, keySet, { requireVerifiedEmail = false } = {}) {
   return async (authorization) => {
     const token = /^Bearer ([^\s,]+)$/i.exec(authorization ?? "")?.[1];
     if (!token) throw new HttpError(401, "unauthorized");
@@ -25,16 +25,17 @@ export function tokenVerifier(issuer, keySet) {
     if (typeof claims.sub !== "string" || !claims.sub.trim() || !claims.sub.isWellFormed() || claims.sub.includes("\0")) {
       throw new HttpError(401, "unauthorized");
     }
+    if (requireVerifiedEmail && claims.emailVerified !== true) throw new HttpError(403, "email_unverified");
     return claims.sub;
   };
 }
 
-export function neonVerifier(baseUrl, jwksUrl) {
+export function neonVerifier(baseUrl, jwksUrl, options) {
   const base = new URL(baseUrl);
   const keyUrl = new URL(jwksUrl);
   if (base.protocol !== "https:" || base.origin !== keyUrl.origin
       || base.username || base.password || keyUrl.username || keyUrl.password) {
     throw new Error("Neon Auth and its JWKS must share an HTTPS origin");
   }
-  return tokenVerifier(base.origin, createRemoteJWKSet(keyUrl, { timeoutDuration: 3500 }));
+  return tokenVerifier(base.origin, createRemoteJWKSet(keyUrl, { timeoutDuration: 3500 }), options);
 }

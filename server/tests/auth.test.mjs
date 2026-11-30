@@ -7,8 +7,9 @@ test("checks signer, issuer, audience, expiration and subject", async () => {
   const issuer = "https://auth.example.test";
   const { publicKey, privateKey } = await generateKeyPair("EdDSA");
   const key = await exportJWK(publicKey);
-  const verify = tokenVerifier(issuer, createLocalJWKSet({ keys: [{ ...key, kid: "test-issuer" }] }));
-  const token = () => new SignJWT({})
+  const keySet = createLocalJWKSet({ keys: [{ ...key, kid: "test-issuer" }] });
+  const verify = tokenVerifier(issuer, keySet);
+  const token = (claims = {}) => new SignJWT(claims)
     .setProtectedHeader({ alg: "EdDSA", kid: "test-issuer" })
     .setSubject("actor-a")
     .setIssuer(issuer)
@@ -17,6 +18,11 @@ test("checks signer, issuer, audience, expiration and subject", async () => {
     .setExpirationTime("15m");
 
   assert.equal(await verify(`Bearer ${await token().sign(privateKey)}`), "actor-a");
+  const verifyConfirmed = tokenVerifier(issuer, keySet, { requireVerifiedEmail: true });
+  for (const claims of [{}, { emailVerified: false }, { emailVerified: "true" }]) {
+    await assert.rejects(verifyConfirmed(`Bearer ${await token(claims).sign(privateKey)}`), { status: 403, code: "email_unverified" });
+  }
+  assert.equal(await verifyConfirmed(`Bearer ${await token({ emailVerified: true }).sign(privateKey)}`), "actor-a");
 
   const other = await generateKeyPair("EdDSA");
   const wrongTokens = await Promise.all([

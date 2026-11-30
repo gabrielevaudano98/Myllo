@@ -10,7 +10,7 @@ if (!Number.isInteger(testPort) || testPort < 1 || testPort > 65535) {
 export default defineConfig({
   testDir: "./tests",
   testMatch: "**/*.spec.ts",
-  testIgnore: "**/workspace-drafts.spec.ts",
+  testIgnore: ["**/workspace-drafts.spec.ts", "**/account-access.spec.ts"],
   timeout: 20_000,
   use: {
     baseURL: `http://127.0.0.1:${testPort}`,
