@@ -56,7 +56,8 @@ test("mantiene le modifiche aperte dopo un errore e le salva al nuovo tentativo"
   await title.fill("Ripresa laboratorio");
   await title.press("Tab");
   await expect(page.getByRole("status")).toContainText("Le modifiche sono ancora in questa scheda.");
-  await expect(retry).toBeInViewport({ ratio: 1 });
+  // The simulated phone uses a fractional scale on this viewport.
+  await expect(retry).toBeInViewport({ ratio: 0.999 });
   expect(await page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true })))).toBe(false);
   await retry.click();
   await expect(retry).toBeVisible();
