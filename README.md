@@ -20,6 +20,7 @@ npm run dev -- --host 127.0.0.1 --port 4175
 
 Il prototipo è disponibile su `http://127.0.0.1:4175/`. Preventivi e listino di prova sono salvati nel browser.
 La [home di presentazione](http://127.0.0.1:4175/presentazione/) mostra il caso di due stanze e permette di provarne la bozza e scaricare il PDF.
+Il simulatore iPhone e Pixel viene usato per collaudare l’interfaccia. Per provare l’editor con un account e un’attività, usa la [configurazione dell’editor collegato](#editor-collegato-in-locale).
 
 ```sh
 npm run test:quote
@@ -27,7 +28,21 @@ npm run build
 npm run test:sites
 npx playwright install chromium
 npm run test:runtime
+npm run test:connected
 ```
+
+### Editor collegato in locale
+
+Avvia l’API sulla porta 4310 con la [configurazione del server](server/README.md). Copia `prototype/.env.example` in `prototype/.env.connected.local` e imposta la URL pubblica di Neon Auth dello stesso branch. Aggiungi l’origin del dev server ai domini attendibili se il branch lo richiede.
+
+```sh
+cd prototype
+npm run dev:connected -- --port 4175
+```
+
+Accedi con un account già associato a un’attività nel database di prova. L’editor carica e salva le bozze di quell’attività tramite `/api`. I dati dell’anteprima locale restano nel profilo del browser. Per una build collegata, imposta `VITE_NEON_AUTH_URL` alla build e instrada `/api` verso il server sullo stesso origin HTTPS.
+
+Per il collaudo su Safari, configura Auth sullo stesso sito del frontend con un proxy o un dominio condiviso, così la sessione non dipende dai cookie di terze parti. [Configurazione Neon Auth e JWT](https://neon.com/docs/auth/guides/plugins/jwt)
 
 ## Dal lavoro al merge
 

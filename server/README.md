@@ -14,18 +14,18 @@ npm ci
 node --env-file=.env src/start.mjs
 ```
 
-Il client ottiene il token con l’SDK di Neon Auth e lo passa in `Authorization: Bearer …`. L’API verifica firma, algoritmi, emittente, destinatario e scadenza. Usa il soggetto del token per impostare il contesto SQL nella transazione e PostgreSQL controlla l’appartenenza all’attività. [Verifica JWT di Neon Auth](https://neon.com/docs/auth/guides/plugins/jwt)
+Il client ottiene il JWT dalla sessione dell’SDK Neon Auth e lo passa in `Authorization: Bearer …`. L’API verifica firma, algoritmi, emittente, destinatario e scadenza. Usa il soggetto del token per impostare il contesto SQL nella transazione e PostgreSQL controlla l’appartenenza all’attività. [Verifica JWT di Neon Auth](https://neon.com/docs/auth/guides/plugins/jwt)
 
 ## Contratto HTTP
 
 | Richiesta | Risposta |
 | --- | --- |
 | `GET /api/workspaces` | Attività a cui l’utente appartiene e il ruolo associato. |
-| `GET /api/workspaces/{activityId}/quotes` | Metadati di massimo 50 bozze per pagina, in ordine di creazione decrescente. Passare il valore di `nextCursor` come parametro `after`. |
+| `GET /api/workspaces/{activityId}/quotes` | Metadati e nomi di cliente e cantiere di massimo 50 bozze per pagina, in ordine di creazione decrescente. Passare `nextCursor` come parametro `after`. |
 | `GET /api/workspaces/{activityId}/quotes/{quoteId}` | Bozza completa, campi collegati e versione corrente. |
 | `PUT /api/workspaces/{activityId}/quotes/{quoteId}` | Crea o aggiorna la bozza da un corpo JSON di massimo 256 KiB. |
 
-Il corpo del `PUT` contiene `expectedVersion`, `draft` nel formato dell’editor e gli eventuali riferimenti `contactId`, `siteId`, `dealId`. In creazione il client sceglie l’UUID della bozza e invia la versione attesa `0`. Gli aggiornamenti usano la versione restituita dal server. Una scrittura superata restituisce `409 version_conflict`. Il client può rileggere la bozza e presentare le due versioni all’utente.
+Il corpo del `PUT` contiene `expectedVersion`, `draft` nel formato dell’editor, i riferimenti facoltativi `contactId`, `siteId`, `dealId` e `resumeAt` per riaprire l’ultima sezione modificata. In creazione il client sceglie l’UUID della bozza e invia la versione attesa `0`. Gli aggiornamenti usano la versione restituita dal server. Una scrittura superata restituisce `409 version_conflict`. Dall’editor si può conservare la propria modifica come nuova bozza.
 
 Una bozza è accessibile soltanto dall’attività selezionata e dall’utente autorizzato. Chi ha il ruolo di sola lettura può consultare la bozza. Le risposte autenticate sono escluse dalla cache.
 

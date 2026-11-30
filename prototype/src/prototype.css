@@ -272,7 +272,7 @@
   font-size: 14px;
 }
 
-.myllo-save-status[data-state="unavailable"] {
+.myllo-save-status:is([data-state="unavailable"], [data-state="conflict"]) {
   padding: 10px 12px;
   border-inline-start: 2px solid var(--myllo-error);
   background: var(--myllo-stone);
@@ -393,6 +393,37 @@
 .myllo-form {
   gap: 19px;
   margin-top: 20px;
+}
+
+.myllo-editor-content {
+  display: contents;
+}
+
+.myllo-access,
+.myllo-access-loading {
+  color: var(--myllo-ink);
+  font-family: var(--myllo-sans);
+}
+
+.myllo-access-loading {
+  margin: 86px 24px;
+}
+
+.myllo-access .myllo-main {
+  display: grid;
+  gap: 16px;
+}
+
+.myllo-access .myllo-wordmark {
+  justify-self: start;
+}
+
+.myllo-access .myllo-form {
+  margin-top: 5px;
+}
+
+.myllo-access .myllo-quiet-button {
+  justify-self: start;
 }
 
 .myllo-field {

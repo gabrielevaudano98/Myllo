@@ -91,6 +91,8 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Flussi app e runtime mobile
         run: npm run test:runtime
+      - name: Editor collegato e cambio attività
+        run: npm run test:connected
       - name: Carica l’artefatto di build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
