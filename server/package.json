@@ -2,13 +2,16 @@
   "name": "myllo-api",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=26" },
+  "engines": {
+    "node": ">=26"
+  },
   "scripts": {
     "start": "node src/start.mjs",
     "test": "node --test tests/*.test.mjs",
     "test:integration": "node --test tests/api.integration.mjs"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1181.0",
     "jose": "6.2.18",
     "pg": "8.23.1"
   }

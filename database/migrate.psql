@@ -44,4 +44,15 @@ SELECT EXISTS (
     INSERT INTO myllo_meta.schema_migrations (version) VALUES ('003_draft_versions');
 \endif
 
+SELECT EXISTS (
+    SELECT 1 FROM myllo_meta.schema_migrations WHERE version = '004_photo_uploads'
+) AS photo_uploads_applied
+\gset
+\if :photo_uploads_applied
+    \echo 004_photo_uploads already applied
+\else
+    \ir migrations/004_photo_uploads.sql
+    INSERT INTO myllo_meta.schema_migrations (version) VALUES ('004_photo_uploads');
+\endif
+
 COMMIT;

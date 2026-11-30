@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { draftKey, exampleQuote, newQuote } from "../src/quote-drafts";
 import { priceKey, type PriceEntry } from "../src/price-book";
 import type { QuoteClient } from "../src/quote-clients";
-import type { WorkspaceQuote } from "../src/workspace-api";
+import type { PhotoAttachment, WorkspaceQuote } from "../src/workspace-api";
 
 const activityA = "aaaaaaaa-0000-4000-8000-000000000001";
 const activityB = "bbbbbbbb-0000-4000-8000-000000000002";
@@ -35,6 +35,8 @@ async function fixture(page: Page, origin: string | undefined, account: typeof a
     [activityC]: [],
   };
   const prices: Record<string, PriceEntry[]> = { [activityA]: [], [activityB]: [], [activityC]: [] };
+  const photos = new Map<string, PhotoAttachment & { bytes: Buffer }>();
+  let photoInterrupted = false;
   const exp = Math.floor(Date.now() / 1000) + 900;
   const token = (actor: typeof alice) => `e30.${Buffer.from(JSON.stringify({ sub: actor.id, exp })).toString("base64url")}.test`;
   const headers = {
@@ -74,7 +76,7 @@ async function fixture(page: Page, origin: string | undefined, account: typeof a
     }
     const workspaces = memberships[account.id];
     const url = new URL(route.request().url());
-    const [, , , workspace, resource, quoteId] = url.pathname.split("/");
+    const [, , , workspace, resource, quoteId, subresource, photoId] = url.pathname.split("/");
     if (!workspace) return route.fulfill({ json: { workspaces } });
     const membership = workspaces.find((item) => item.id === workspace);
     if (!membership) return route.fulfill({ status: 404, json: { error: "not_found" } });
@@ -102,6 +104,33 @@ async function fixture(page: Page, origin: string | undefined, account: typeof a
       return route.fulfill({ json: { entry } });
     }
     const rows = activityDrafts[workspace];
+    if (subresource === "attachments") {
+      if (!rows.has(quoteId)) return route.fulfill({ status: 404, json: { error: "not_found" } });
+      const prefix = `${workspace}/${quoteId}/`;
+      const key = prefix + photoId;
+      if (!photoId) return route.fulfill({ json: {
+        attachments: [...photos.entries()].filter(([key]) => key.startsWith(prefix)).map(([, { bytes: _bytes, ...photo }]) => photo),
+      } });
+      if (method === "PUT") {
+        const bytes = route.request().postDataBuffer()!;
+        const fileName = decodeURIComponent(route.request().headers()["x-myllo-file-name"]);
+        const attachment = { id: photoId, fileName, mediaType: "image/png", byteSize: bytes.length, state: "ready" } as const;
+        if (photoInterrupted) {
+          photoInterrupted = false;
+          photos.set(key, { ...attachment, state: "pending", bytes });
+          return route.fulfill({ status: 503, json: { error: "photo_storage_unavailable" } });
+        }
+        photos.set(key, { ...attachment, bytes });
+        return route.fulfill({ json: { attachment } });
+      }
+      if (method === "DELETE") {
+        photos.delete(key);
+        return route.fulfill({ json: { id: photoId } });
+      }
+      const photo = photos.get(key);
+      return photo?.state === "ready" ? route.fulfill({ contentType: photo.mediaType, body: photo.bytes }) :
+        route.fulfill({ status: 404, json: { error: "not_found" } });
+    }
     if (!quoteId) return route.fulfill({ json: {
       quotes: [...rows.values()].reverse()
         .filter(({ contactId }) => !url.searchParams.has("contactId") || url.searchParams.get("contactId") === contactId)
@@ -118,7 +147,7 @@ async function fixture(page: Page, origin: string | undefined, account: typeof a
     rows.set(quoteId, quote);
     return route.fulfill({ status: previous ? 200 : 201, json: { quote } });
   });
-  return { atelier, bottega, contacts, prices };
+  return { atelier, bottega, contacts, prices, photos, interruptPhoto: () => { photoInterrupted = true; } };
 }
 
 async function signIn(page: Page, email: string) {
@@ -248,4 +277,40 @@ test("importa l’Excel nel listino dell’attività selezionata", async ({ page
   await expect(page.getByRole("status").filter({ hasText: "3 voci salvate nel listino." })).toBeVisible();
   expect(prices[activityA]).toHaveLength(3);
   expect(prices[activityC]).toHaveLength(0);
+});
+
+test("ritenta una foto nelle note interne e la lascia fuori dall’anteprima cliente", async ({ page, baseURL }) => {
+  test.setTimeout(45_000);
+  const { photos, interruptPhoto } = await fixture(page, baseURL, alice);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Finiture Alba" }).click();
+  await page.getByRole("button", { name: /^A corpo / }).click();
+  await page.getByRole("textbox", { name: "Nome del lavoro" }).fill("Finitura soggiorno");
+  await page.getByRole("textbox", { name: "Cliente", exact: true }).fill("Cliente di prova");
+  const amount = page.getByRole("textbox", { name: "Importo a corpo (€)" });
+  await amount.fill("380");
+  await amount.press("Tab");
+  await expect(page.getByText("Bozza salvata nell’attività", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Foto e campioni interni" }).click();
+  await expect(page.getByRole("button", { name: "Aggiungi foto o campione" })).toBeVisible();
+  interruptPhoto();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "campione.png", mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==", "base64"),
+  });
+  await expect(page.getByRole("alert")).toContainText("Caricamento interrotto");
+  await page.getByRole("button", { name: "Riprova invio" }).click();
+  await page.getByRole("button", { name: "Apri campione.png" }).click();
+  await expect(page.getByRole("img", { name: "campione.png" })).toBeVisible();
+  expect([...photos.values()].map(({ state }) => state)).toEqual(["ready"]);
+  await page.getByRole("button", { name: "Indietro" }).click();
+  await page.getByRole("button", { name: "Apri anteprima" }).click();
+  await expect(page.getByRole("article", { name: "Documento per il cliente" })).toContainText("380,00");
+  await expect(page.getByRole("article", { name: "Documento per il cliente" })).not.toContainText("campione.png");
+  await page.getByRole("button", { name: "Indietro" }).click();
+  await page.getByRole("button", { name: "Foto e campioni interni" }).click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Rimuovi campione.png" }).click();
+  await expect(page.getByText("Nessuna foto allegata.")).toBeVisible();
+  expect(photos.size).toBe(0);
 });
