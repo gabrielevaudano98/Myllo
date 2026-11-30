@@ -33,4 +33,15 @@ SELECT EXISTS (
     INSERT INTO myllo_meta.schema_migrations (version) VALUES ('002_workspace_access');
 \endif
 
+SELECT EXISTS (
+    SELECT 1 FROM myllo_meta.schema_migrations WHERE version = '003_draft_versions'
+) AS draft_versions_applied
+\gset
+\if :draft_versions_applied
+    \echo 003_draft_versions already applied
+\else
+    \ir migrations/003_draft_versions.sql
+    INSERT INTO myllo_meta.schema_migrations (version) VALUES ('003_draft_versions');
+\endif
+
 COMMIT;

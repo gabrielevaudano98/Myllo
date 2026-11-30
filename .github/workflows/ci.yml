@@ -51,11 +51,28 @@ jobs:
           psql -X -f database/migrate.psql
           psql -X -f database/migrate.psql
           psql -X -f database/tests/workspace-isolation.psql
+          psql -X -f server/tests/fixtures.psql
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
           cache: npm
-          cache-dependency-path: prototype/package-lock.json
+          cache-dependency-path: |
+            prototype/package-lock.json
+            server/package-lock.json
+      - name: API autenticata e bozze per attività
+        working-directory: server
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGDATABASE: myllo_ci
+          PGUSER: postgres
+          PGPASSWORD: myllo_ci_ephemeral
+          MYLLO_TEST_DATABASE_URL: postgresql://myllo_ci_http:myllo_ci_http_ephemeral@127.0.0.1:${{ job.services.postgres.ports[5432] }}/myllo_ci
+        run: |
+          npm ci
+          npm audit --audit-level=high
+          npm test
+          npm run test:integration
       - name: Installa dipendenze dal lockfile
         run: npm ci
       - name: Audit delle dipendenze

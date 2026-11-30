@@ -1,0 +1,33 @@
+\set ON_ERROR_STOP on
+
+BEGIN;
+DO $$
+BEGIN
+    IF current_database() <> 'myllo_ci' THEN
+        RAISE EXCEPTION 'Fixture installation requires the ephemeral myllo_ci database';
+    END IF;
+END;
+$$;
+
+CREATE ROLE myllo_ci_http LOGIN PASSWORD 'myllo_ci_http_ephemeral' INHERIT
+    NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+GRANT myllo_app TO myllo_ci_http;
+
+INSERT INTO myllo.workspaces (id, name) VALUES
+    ('aaaaaaaa-0000-4000-8000-000000000001', 'Attività A'),
+    ('bbbbbbbb-0000-4000-8000-000000000002', 'Attività B');
+INSERT INTO myllo.workspace_members (workspace_id, user_id, role) VALUES
+    ('aaaaaaaa-0000-4000-8000-000000000001', 'actor-a', 'owner'),
+    ('aaaaaaaa-0000-4000-8000-000000000001', 'viewer-a', 'viewer'),
+    ('bbbbbbbb-0000-4000-8000-000000000002', 'actor-b', 'owner'),
+    ('aaaaaaaa-0000-4000-8000-000000000001', 'actor-both', 'editor'),
+    ('bbbbbbbb-0000-4000-8000-000000000002', 'actor-both', 'editor');
+INSERT INTO myllo.contacts (workspace_id, id, name) VALUES
+    ('aaaaaaaa-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'Cliente A'),
+    ('bbbbbbbb-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', 'Cliente B');
+
+INSERT INTO myllo.quotes (workspace_id, title, kind, created_at)
+SELECT 'aaaaaaaa-0000-4000-8000-000000000001', 'Storico ' || example, 'corpo',
+       timestamptz '2020-01-01T10:00:00Z' + example * interval '1 second'
+FROM generate_series(1, 51) AS rows(example);
+COMMIT;
