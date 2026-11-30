@@ -2,6 +2,8 @@ import { createServer } from "node:http";
 import { asActor, requireWorkspace } from "./database.mjs";
 import { createContact, importPrices, listContacts, listPrices, savePrice, updateContact } from "./catalog.mjs";
 import { HttpError } from "./http-error.mjs";
+import { readBody } from "./request-body.mjs";
+import { attachmentRequest } from "./attachments.mjs";
 import { getQuote, isUuid, listQuotes, saveQuote } from "./quotes.mjs";
 
 const maxJsonBytes = 256 * 1024;
@@ -25,18 +27,9 @@ function allowedMethod(response, method, ...allowed) {
 async function readJson(request) {
   const mediaType = request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase();
   if (mediaType !== "application/json") throw new HttpError(415, "unsupported_media_type");
-  if (Number(request.headers["content-length"]) > maxJsonBytes) throw new HttpError(413, "body_too_large");
-
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    size += chunk.length;
-    if (size > maxJsonBytes) throw new HttpError(413, "body_too_large");
-    chunks.push(chunk);
-  }
-
+  const bytes = await readBody(request, maxJsonBytes);
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return JSON.parse(bytes.toString("utf8"));
   } catch {
     throw new HttpError(400, "invalid_json");
   }
@@ -48,7 +41,7 @@ function catalogRoute(resource, id) {
   return id ? { PUT: savePrice } : { GET: listPrices };
 }
 
-export function createApi({ pool, verifyToken, logError = console.error }) {
+export function createApi({ pool, verifyToken, attachmentStore, logError = console.error }) {
   return createServer({ maxHeaderSize: 8192, requestTimeout: 15_000, headersTimeout: 8_000 }, async (request, response) => {
     try {
       const { pathname, searchParams } = new URL(request.url, "http://localhost");
@@ -65,6 +58,27 @@ export function createApi({ pool, verifyToken, logError = console.error }) {
           return rows;
         });
         reply(response, 200, { workspaces });
+        return;
+      }
+
+      const photos = /^\/api\/workspaces\/([^/]+)\/quotes\/([^/]+)\/attachments(?:\/([^/]+))?$/.exec(pathname);
+      if (photos) {
+        const [, workspace, quote, attachment] = photos.map((value) => value?.toLowerCase());
+        if (!allowedMethod(response, request.method, ...(attachment ? ["GET", "PUT", "DELETE"] : ["GET"]))) return;
+        const actor = await verifyToken(request.headers.authorization);
+        if (!isUuid(workspace) || !isUuid(quote) || (attachment && !isUuid(attachment))) throw new HttpError(400, "invalid_id");
+        const result = await attachmentRequest(request, pool, attachmentStore, { actor, workspace, quote, attachment });
+        if (result.bytes) {
+          const fileName = encodeURIComponent(result.fileName).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16)}`);
+          response.writeHead(200, {
+            "Content-Type": result.mediaType, "Content-Length": result.bytes.length,
+            "Content-Disposition": `attachment; filename*=UTF-8''${fileName}`,
+            "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+          });
+          response.end(result.bytes);
+        } else {
+          reply(response, 200, result);
+        }
         return;
       }
 

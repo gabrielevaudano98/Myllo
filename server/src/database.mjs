@@ -48,4 +48,5 @@ export async function requireWorkspace(db, workspace, write) {
   const { rows: [membership] } = await db.query("SELECT role FROM myllo.workspace_members WHERE workspace_id = $1", [workspace]);
   if (!membership) throw new HttpError(404, "not_found");
   if (write && membership.role === "viewer") throw new HttpError(403, "read_only");
+  return membership;
 }

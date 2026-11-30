@@ -2,6 +2,7 @@ import { Pool } from "pg";
 import { createApi } from "./app.mjs";
 import { neonVerifier } from "./auth.mjs";
 import { assertRuntimeRole } from "./database.mjs";
+import { objectStorageFromEnv } from "./object-storage.mjs";
 
 const { MYLLO_DATABASE_URL, NEON_AUTH_BASE_URL, NEON_AUTH_JWKS_URL } = process.env;
 const host = process.env.MYLLO_API_HOST ?? "127.0.0.1";
@@ -25,6 +26,7 @@ if (!["postgresql:", "postgres:"].includes(database.protocol) || !database.hostn
 }
 
 const verifyToken = neonVerifier(NEON_AUTH_BASE_URL, NEON_AUTH_JWKS_URL);
+const attachmentStore = objectStorageFromEnv(process.env);
 const pool = new Pool({ connectionString: MYLLO_DATABASE_URL, max: 10, connectionTimeoutMillis: 5000 });
 pool.on("error", () => console.error("Myllo database connection lost"));
 
@@ -35,9 +37,12 @@ try {
   throw new Error("Cannot use the restricted Myllo database connection. Check the role and migrations.");
 }
 
-const server = createApi({ pool, verifyToken });
+const server = createApi({ pool, verifyToken, attachmentStore });
 server.listen(port, host, () => console.log(`Myllo API listening on port ${port}`));
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.once(signal, () => server.close(() => { void pool.end(); }));
+  process.once(signal, () => server.close(() => {
+    attachmentStore?.close();
+    void pool.end();
+  }));
 }

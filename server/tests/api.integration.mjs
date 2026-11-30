@@ -7,23 +7,26 @@ import { newQuote } from "../../prototype/src/quote-drafts.ts";
 import { createApi } from "../src/app.mjs";
 import { tokenVerifier } from "../src/auth.mjs";
 import { assertRuntimeRole } from "../src/database.mjs";
+import { s3Fixture } from "./s3-fixture.mjs";
 
 const a = "aaaaaaaa-0000-4000-8000-000000000001";
 const b = "bbbbbbbb-0000-4000-8000-000000000002";
 const quoteId = "40000000-0000-4000-8000-000000000001";
 const issuer = "https://auth.example.test";
 
-test("signed accounts save isolated drafts, contacts and prices using the same PostgreSQL connection", async () => {
+test("signed accounts save isolated drafts, contacts, prices and photos", async () => {
   assert.ok(process.env.MYLLO_TEST_DATABASE_URL, "MYLLO_TEST_DATABASE_URL must point to the test-only role");
   const pool = new Pool({ connectionString: process.env.MYLLO_TEST_DATABASE_URL, max: 1 });
   const admin = new Pool();
   const failures = [];
+  const photos = await s3Fixture();
   const { publicKey, privateKey } = await generateKeyPair("EdDSA");
   const key = { ...await exportJWK(publicKey), kid: "api-key" };
   const api = createApi({
     pool,
     verifyToken: tokenVerifier(issuer, createLocalJWKSet({ keys: [key] })),
     logError: (...args) => failures.push(args),
+    attachmentStore: photos.storage,
   });
   const token = (user) => new SignJWT({})
     .setProtectedHeader({ alg: "EdDSA", kid: "api-key" })
@@ -165,9 +168,80 @@ test("signed accounts save isolated drafts, contacts and prices using the same P
     assert.equal((await request(importPath, alice, batch, 200, "POST")).count, 0);
     assert.deepEqual(await request(importPath, alice, { entries: [{ ...price, rate: "-1" }] }, 400, "POST"),
       { error: "invalid_catalog_entry" });
+
+    const photoId = "60000000-0000-4000-8000-000000000001";
+    const attachmentList = (ws) => `${quote(ws)}/attachments`;
+    const attachment = (ws) => `${attachmentList(ws)}/${photoId}`;
+    const raster = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==", "base64");
+    const fileName = "Campione città.png";
+    const photoA = attachment(a);
+    const photoB = attachment(b);
+    const objectA = `${a}/${photoId}`;
+    const objectB = `${b}/${photoId}`;
+    async function upload(path, auth, bytes, expected, name = fileName) {
+      const response = await fetch(baseUrl + path, {
+        method: "PUT", headers: {
+          Authorization: `Bearer ${auth}`, "Content-Type": "application/octet-stream", "X-Myllo-File-Name": encodeURIComponent(name),
+        }, body: bytes,
+      });
+      const result = await response.json();
+      assert.equal(response.status, expected, JSON.stringify(result));
+      return result;
+    }
+    async function remove(path, auth, expected) {
+      const response = await fetch(baseUrl + path, { method: "DELETE", headers: { Authorization: `Bearer ${auth}` } });
+      const result = await response.json();
+      assert.equal(response.status, expected, JSON.stringify(result));
+      return result;
+    }
+
+    assert.deepEqual(await request(attachmentList(a), alice), { attachments: [] });
+    assert.deepEqual(await upload(photoA, viewer, raster, 403), { error: "read_only" });
+    assert.deepEqual(await upload(photoA, bob, raster, 404), { error: "not_found" });
+    assert.deepEqual(await upload(photoA, alice, Buffer.from("invalid photo"), 415), { error: "unsupported_photo" });
+    assert.deepEqual(await upload(photoA, alice, raster, 400, "../foto.png"), { error: "invalid_photo_name" });
+    assert.equal(photos.operations.length, 0);
+
+    photos.failAfterWrite("PUT");
+    assert.deepEqual(await upload(photoA, alice, raster, 503), { error: "photo_storage_unavailable" });
+    assert.equal((await request(attachmentList(a), alice)).attachments[0].state, "pending");
+    assert.deepEqual(await request(attachmentList(a), viewer), { attachments: [] });
+    assert.deepEqual(await request(photoA, alice, undefined, 404), { error: "not_found" });
+    const { attachment: ready } = await upload(photoA, alice, raster, 200);
+    assert.deepEqual(ready, { id: photoId, fileName, mediaType: "image/png", byteSize: raster.length, state: "ready" });
+    const beforeRetry = photos.operations.length;
+    assert.deepEqual(await upload(photoA, alice, raster, 200), { attachment: ready });
+    assert.equal(photos.operations.length, beforeRetry);
+    assert.deepEqual(await upload(photoA, alice, Buffer.concat([raster, Buffer.from([1])]), 409), { error: "attachment_conflict" });
+    assert.deepEqual(await request(photoA, bob, undefined, 404), { error: "not_found" });
+    assert.deepEqual(await remove(photoA, viewer, 403), { error: "read_only" });
+    assert.deepEqual(await remove(photoA, bob, 404), { error: "not_found" });
+    assert.equal(photos.operations.length, beforeRetry);
+    assert.equal(photos.objects.get(objectA).cache, "private, no-store");
+
+    const download = await fetch(baseUrl + photoA, { headers: { Authorization: `Bearer ${viewer}` } });
+    assert.equal(download.status, 200);
+    assert.equal(download.headers.get("content-type"), "image/png");
+    assert.equal(download.headers.get("cache-control"), "private, no-store");
+    assert.match(download.headers.get("content-disposition"), /Campione%20citt%C3%A0.png/);
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), raster);
+    await upload(photoB, bob, raster, 200, "Foto Bruno.png");
+    assert.ok(photos.objects.has(objectB));
+    assert.equal((await request(attachmentList(b), bob)).attachments[0].fileName, "Foto Bruno.png");
+    assert.ok(!JSON.stringify(await request(quote(a), alice)).includes(fileName));
+    photos.failAfterWrite("DELETE");
+    assert.deepEqual(await remove(photoA, alice, 503), { error: "photo_storage_unavailable" });
+    assert.equal((await request(attachmentList(a), alice)).attachments[0].state, "deleting");
+    assert.deepEqual(await request(photoA, alice, undefined, 404), { error: "not_found" });
+    assert.deepEqual(await remove(photoA, alice, 200), { id: photoId });
+    assert.deepEqual(await remove(photoA, alice, 200), { id: photoId });
+    assert.deepEqual(await request(attachmentList(a), alice), { attachments: [] });
+    assert.deepEqual(await upload(photoA, alice, raster, 409), { error: "attachment_conflict" });
+    assert.equal(photos.objects.has(objectA), false);
+    assert.equal(photos.objects.has(objectB), true);
     assert.deepEqual(failures, []);
   } finally {
     if (api.listening) await new Promise((resolve, reject) => api.close((error) => error ? reject(error) : resolve()));
-    await Promise.all([pool.end(), admin.end()]);
+    await Promise.all([pool.end(), admin.end(), photos.close()]);
   }
 });

@@ -16,6 +16,12 @@ node --env-file=.env src/start.mjs
 
 Il client ottiene il JWT dalla sessione dell’SDK Neon Auth e lo passa in `Authorization: Bearer …`. L’API verifica firma, algoritmi, emittente, destinatario e scadenza. Usa il soggetto del token per impostare il contesto SQL nella transazione e PostgreSQL controlla l’appartenenza all’attività. [Verifica JWT di Neon Auth](https://neon.com/docs/auth/guides/plugins/jwt)
 
+### Foto e campioni
+
+Per abilitare gli allegati, configura `MYLLO_PHOTO_BUCKET` con un bucket privato del branch Neon. Imposta `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY` nel server. Il client S3 usa SigV4 e richieste path-style. Il browser riceve i file dal backend autenticato. I byte restano nello storage e PostgreSQL conserva i metadati e la chiave generata. [Neon Object Storage](https://neon.com/docs/storage/get-started)
+
+Le bozze supportano fino a 20 foto, ciascuna fino a 12 MiB, in JPEG, PNG, WebP o HEIC. L’editor mostra JPEG, PNG e WebP in anteprima e permette di scaricare HEIC per aprirlo sul dispositivo. I file sono disponibili nelle note di lavoro e restano fuori dal documento cliente.
+
 ## Contratto HTTP
 
 | Richiesta | Risposta |
@@ -29,6 +35,9 @@ Il client ottiene il JWT dalla sessione dell’SDK Neon Auth e lo passa in `Auth
 | `GET /api/workspaces/{activityId}/price-entries` | Elenca le lavorazioni e i prezzi dell’attività. |
 | `PUT /api/workspaces/{activityId}/price-entries/{entryId}` | Salva `entry` confrontandola con `expected`, che vale `null` in creazione. |
 | `POST /api/workspaces/{activityId}/price-entries/import` | Importa in una transazione fino a 500 voci da un corpo JSON con `entries`. Conserva i prezzi già presenti e completa le voci senza prezzo. |
+| `GET /api/workspaces/{activityId}/quotes/{quoteId}/attachments` | Elenca gli allegati interni. I ruoli in sola lettura vedono le foto disponibili. |
+| `PUT /api/workspaces/{activityId}/quotes/{quoteId}/attachments/{photoId}` | Carica l’immagine come `application/octet-stream` con il nome in `X-Myllo-File-Name` codificato con `encodeURIComponent`. L’UUID scelto dal client permette di ripetere lo stesso invio. |
+| `GET`, `DELETE /api/workspaces/{activityId}/quotes/{quoteId}/attachments/{photoId}` | Scarica o rimuove un allegato. La rimozione richiede il permesso di scrittura ed è ritentabile. |
 
 Il corpo del `PUT` contiene `expectedVersion`, `draft` nel formato dell’editor, i riferimenti facoltativi `contactId`, `siteId`, `dealId` e `resumeAt` per riaprire l’ultima sezione modificata. In creazione il client sceglie l’UUID della bozza e invia la versione attesa `0`. Gli aggiornamenti usano la versione restituita dal server. Una scrittura superata restituisce `409 version_conflict`. Dall’editor si può conservare la propria modifica come nuova bozza.
 
@@ -38,6 +47,6 @@ Rubrica e listino usano gli stessi permessi. Un aggiornamento superato risponde 
 
 ## Prove
 
-`npm test` verifica firma, emittente, destinatario, scadenza e soggetto. La CI prepara le fixture su PostgreSQL effimero e usa `npm run test:integration` per provare bozze, rubrica, listino e importazione su due attività, anche con una connessione riutilizzata e un account in sola lettura.
+`npm test` verifica firma, emittente, destinatario, scadenza e soggetto. La CI prepara le fixture su PostgreSQL effimero e usa `npm run test:integration` per provare bozze, rubrica, listino e allegati su due attività, anche con un account in sola lettura. Gli allegati passano dal client S3 verso un server HTTP di prova, con interruzioni simulate durante scrittura e rimozione.
 
 I test richiedono Node.js 26. La configurazione provata usa il driver [node-postgres](https://github.com/brianc/node-postgres) per tenere ogni transazione sulla stessa connessione e [jose](https://github.com/panva/jose) per verificare i token con le chiavi di Neon Auth. Entrambi i pacchetti sono fissati nel lockfile.

@@ -174,6 +174,7 @@ export function useWorkspaceDrafts(connected?: ConnectedDrafts) {
   return {
     drafts, status, cursor, loadingMore, listFailed, create, update, open, loadMore, copyConflict, flush,
     hasPending: () => pending.current.size > 0,
+    isPersisted: (id: string) => (rows.current.get(id)?.version ?? 0) > 0,
     resumeAt: (id: string) => rows.current.get(id)?.resumeAt ?? undefined,
   };
 }

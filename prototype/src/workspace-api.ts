@@ -7,15 +7,22 @@ type QuoteSummary = { id: string; title: string; kind: QuoteKind; client: string
 type QuoteLinks = { contactId: string | null; siteId: string | null; dealId: string | null };
 export type WorkspaceQuote = QuoteLinks & { id: string; version: number; draft: Quote; resumeAt: string | null };
 export type QuotePage = { quotes: QuoteSummary[]; nextCursor: string | null };
+export type PhotoAttachment = {
+  id: string;
+  fileName: string;
+  mediaType: "image/jpeg" | "image/png" | "image/webp" | "image/heic";
+  byteSize: number;
+  state: "pending" | "ready" | "deleting";
+};
 
 export class ApiError extends Error {
-  constructor(readonly status: number) {
+  constructor(readonly status: number, readonly code?: string) {
     super(`Myllo API (${status})`);
   }
 }
 
 export function workspaceApi(getToken: () => Promise<string>) {
-  async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  async function send(path: string, init?: RequestInit, timeout = 15_000) {
     const token = await getToken();
     const response = await fetch(path, {
       ...init,
@@ -23,15 +30,25 @@ export function workspaceApi(getToken: () => Promise<string>) {
       cache: "no-store",
       credentials: "omit",
       redirect: "error",
-      signal: init?.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
+      signal: init?.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout),
     });
-    if (!response.ok) throw new ApiError(response.status);
-    return response.json();
+    if (!response.ok) {
+      const body = await response.json().catch(() => undefined);
+      throw new ApiError(response.status, typeof body?.error === "string" ? body.error : undefined);
+    }
+    return response;
+  }
+
+  async function request<T>(path: string, init?: RequestInit): Promise<T> {
+    return (await send(path, init)).json();
   }
 
   const workspacePath = (workspace: string) => `/api/workspaces/${encodeURIComponent(workspace)}`;
   const listPath = (workspace: string) => workspacePath(workspace) + "/quotes";
   const quotePath = (workspace: string, id: string) => `${listPath(workspace)}/${encodeURIComponent(id)}`;
+  const photoPath = (workspace: string, quote: string, id?: string) => (
+    `${quotePath(workspace, quote)}/attachments${id ? `/${encodeURIComponent(id)}` : ""}`
+  );
   const catalogWrite = (method: "POST" | "PUT", value: object, signal: AbortSignal) => ({
     method, signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(value),
   });
@@ -81,6 +98,22 @@ export function workspaceApi(getToken: () => Promise<string>) {
     importPrices(workspace: string, entries: Omit<PriceEntry, "id">[], signal: AbortSignal) {
       return request<{ entries: PriceEntry[]; count: number }>(workspacePath(workspace) + "/price-entries/import",
         catalogWrite("POST", { entries }, signal));
+    },
+    async attachments(workspace: string, quote: string, signal: AbortSignal) {
+      return (await request<{ attachments: PhotoAttachment[] }>(photoPath(workspace, quote), { signal })).attachments;
+    },
+    async attach(workspace: string, quote: string, id: string, file: File, signal: AbortSignal) {
+      const result = await send(photoPath(workspace, quote, id), {
+        method: "PUT", signal, body: file,
+        headers: { "Content-Type": "application/octet-stream", "X-Myllo-File-Name": encodeURIComponent(file.name) },
+      }, 30_000);
+      return ((await result.json()) as { attachment: PhotoAttachment }).attachment;
+    },
+    async photo(workspace: string, quote: string, id: string, signal: AbortSignal) {
+      return (await send(photoPath(workspace, quote, id), { signal })).blob();
+    },
+    async removePhoto(workspace: string, quote: string, id: string, signal: AbortSignal) {
+      await request<{ id: string }>(photoPath(workspace, quote, id), { method: "DELETE", signal });
     },
   };
 }

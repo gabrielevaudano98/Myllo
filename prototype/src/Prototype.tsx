@@ -2,7 +2,7 @@ import "@fontsource/work-sans/latin-400.css";
 import "@fontsource/work-sans/latin-600.css";
 import "@fontsource/newsreader/latin-500.css";
 import { createContext, lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
-import { IconArrowLeft, IconChevronRight, IconFileDownload, IconFileText, IconLock, IconPlus, IconRulerMeasure, IconTag, IconUpload, IconUser } from "@tabler/icons-react";
+import { IconArrowLeft, IconChevronRight, IconFileDownload, IconFileText, IconLock, IconPhoto, IconPlus, IconRulerMeasure, IconTag, IconUpload, IconUser } from "@tabler/icons-react";
 import { FlowStack, KeyboardInput, KeyboardTextarea, MobileScroll, useFlow, useKeyboard, type FlowControls, type FlowScreen } from "./mobile";
 import {
   calculateRoom, calculateWorkItem, formatArea, quoteDocument, roomSurface, workItemFromPrice,
@@ -19,12 +19,15 @@ import { formatMoney, hundredths } from "./pricing";
 import { revisedInterior } from "../fixtures/quote-cases";
 import { useWorkspaceDrafts, type ConnectedDrafts, type StorageStatus } from "./use-workspace-drafts";
 import { useWorkspaceCatalog } from "./use-workspace-catalog";
-import { ApiError, type QuotePage } from "./workspace-api";
+import { ApiError, type PhotoAttachment, type QuotePage } from "./workspace-api";
+import { maxPhotoBytes } from "./attachment-limits";
 
 type QuoteState = {
   drafts: Draft[];
   clients: QuoteClient[];
   active: Quote;
+  activeId: string;
+  attachmentReady: boolean;
   resumeAt?: string;
   storageStatus: StorageStatus;
   online: boolean;
@@ -992,7 +995,7 @@ function DraftSaveStatus() {
 
 function Editor() {
   const flow = useFlow();
-  const { active, clients, resumeAt, rememberSection, update, connected, readOnly } = useQuote();
+  const { active, clients, resumeAt, rememberSection, update, connected, readOnly, attachmentReady } = useQuote();
   const [initialSection] = useState(resumeAt);
   const form = useRef<HTMLFormElement>(null);
   const clientAction = useRef<HTMLButtonElement>(null);
@@ -1111,12 +1114,171 @@ function Editor() {
               <Field multiline label="Note interne" value={quote.notes} placeholder="Supporto, tinta o campione" onChange={(notes) => update({ notes })} />
             </section>
           </fieldset>
+          {connected && <button className="myllo-secondary" type="button" disabled={!attachmentReady} onClick={() => flow.push(attachmentsScreen)}>
+            <IconPhoto size={19} stroke={1.75} aria-hidden="true" /> Foto e campioni interni
+          </button>}
           {issue && !issue.field && <p className="myllo-error" role="alert">{issue.message}</p>}
           <button className="myllo-primary" type="submit">Apri anteprima</button>
         </form>
       </QuoteIssueContext.Provider>
     </Screen>
   );
+}
+
+type PhotoUpload = { id: string; file: File };
+
+function photoError(problem: unknown, fallback: string) {
+  if (!(problem instanceof ApiError)) return fallback;
+  if (problem.status === 413) return "Scegli una foto da 12 MB o meno.";
+  if (problem.status === 415) return "Scegli un’immagine JPEG, PNG, WebP o HEIC.";
+  if (problem.status === 403) return "Puoi consultare le foto di questa attività in sola lettura.";
+  if (problem.code === "invalid_photo_name") return "Rinomina il file con un nome breve e riprova.";
+  if (problem.code === "photo_limit_reached") return "Hai raggiunto il limite di 20 foto per questa bozza.";
+  if (problem.code === "attachment_conflict") return "Il file è cambiato o è stato rimosso. Ricarica l’elenco.";
+  return fallback;
+}
+
+function QuoteAttachments() {
+  const { connected, activeId, readOnly } = useQuote();
+  const keyboard = useKeyboard();
+  const chooseFile = useRef<HTMLInputElement>(null);
+  const controller = useRef(new AbortController());
+  const [items, setItems] = useState<PhotoAttachment[]>();
+  const [attempt, setAttempt] = useState(0);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const [retry, setRetry] = useState<PhotoUpload>();
+  const [preview, setPreview] = useState<{ file: PhotoAttachment; url: string }>();
+
+  useEffect(() => {
+    if (!connected) return;
+    const scope = new AbortController();
+    controller.current = scope;
+    connected.api.attachments(connected.workspace.id, activeId, scope.signal).then((photos) => {
+      if (!scope.signal.aborted) setItems(photos);
+    }).catch(() => {
+      if (!scope.signal.aborted) setError("Impossibile caricare le foto.");
+    });
+    return () => scope.abort();
+  }, [connected, activeId, attempt]);
+
+  useEffect(() => {
+    const url = preview?.url;
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, [preview?.url]);
+
+  function refresh() {
+    setItems(undefined);
+    setError("");
+    setAttempt((value) => value + 1);
+  }
+
+  async function upload(value: PhotoUpload) {
+    if (!connected || readOnly || busy) return;
+    setRetry(undefined);
+    if (!value.file.size || value.file.size > maxPhotoBytes) {
+      setError(value.file.size ? "Scegli una foto da 12 MB o meno." : "Il file è vuoto.");
+      return;
+    }
+    const signal = controller.current.signal;
+    setError("");
+    setBusy("Caricamento della foto…");
+    try {
+      const attachment = await connected.api.attach(connected.workspace.id, activeId, value.id, value.file, signal);
+      if (!signal.aborted) setItems((current) => [...(current ?? []).filter(({ id }) => id !== attachment.id), attachment]);
+    } catch (problem) {
+      if (signal.aborted) return;
+      setError(photoError(problem, "Caricamento interrotto. Riprova."));
+      if (!(problem instanceof ApiError) || problem.status >= 500) setRetry(value);
+    } finally {
+      if (!signal.aborted) setBusy("");
+    }
+  }
+
+  async function open(file: PhotoAttachment) {
+    if (!connected || busy) return;
+    const signal = controller.current.signal;
+    setError("");
+    setBusy("Apertura della foto…");
+    try {
+      const bytes = await connected.api.photo(connected.workspace.id, activeId, file.id, signal);
+      if (!signal.aborted) setPreview({ file, url: URL.createObjectURL(bytes) });
+    } catch (problem) {
+      if (!signal.aborted) setError(photoError(problem, "Impossibile aprire la foto. Riprova."));
+    } finally {
+      if (!signal.aborted) setBusy("");
+    }
+  }
+
+  async function remove(file: PhotoAttachment) {
+    if (!connected || readOnly || busy) return;
+    keyboard.hide();
+    if (file.state !== "deleting" && !window.confirm(`Rimuovere «${file.fileName}» dalla bozza?`)) return;
+    const signal = controller.current.signal;
+    setError("");
+    setBusy("Rimozione della foto…");
+    try {
+      await connected.api.removePhoto(connected.workspace.id, activeId, file.id, signal);
+      if (signal.aborted) return;
+      if (retry?.id === file.id) setRetry(undefined);
+      if (preview?.file.id === file.id) setPreview(undefined);
+      setItems((current) => current?.filter(({ id }) => id !== file.id));
+    } catch {
+      if (!signal.aborted) {
+        setItems((current) => current?.map((item) => item.id === file.id ? { ...item, state: "deleting" } : item));
+        if (preview?.file.id === file.id) setPreview(undefined);
+        setError("Rimozione interrotta. Riprova dalla foto.");
+      }
+    } finally {
+      if (!signal.aborted) setBusy("");
+    }
+  }
+
+  return <Screen id="attachments" className="myllo-inner myllo-attachments">
+    <h1>Foto e campioni</h1>
+    <p className="myllo-subtle">Visibili nell’attività. Restano nelle note di lavoro.</p>
+    {items && !readOnly && <>
+      <input type="file" accept=".jpg,.jpeg,.png,.webp,.heic,.heif" hidden ref={chooseFile} onChange={(event) => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = "";
+        if (file) void upload({ id: crypto.randomUUID(), file });
+      }} />
+      <button className="myllo-secondary" type="button" disabled={!!busy} onClick={() => chooseFile.current?.click()}>
+        <IconPlus size={19} stroke={1.7} aria-hidden="true" /> Aggiungi foto o campione
+      </button>
+    </>}
+    {busy && <p role="status">{busy}</p>}
+    {!items && !error && <p role="status">Caricamento delle foto…</p>}
+    {items?.length === 0 && <p className="myllo-subtle">Nessuna foto allegata.</p>}
+    {error && <p className="myllo-error" role="alert">{error}</p>}
+    {!items && error && <button className="myllo-quiet-button" type="button" onClick={refresh}>Riprova</button>}
+    {retry && <button className="myllo-quiet-button" type="button" disabled={!!busy} onClick={() => { void upload(retry); }}>Riprova invio</button>}
+    {!!items?.length && <ul className="myllo-client-quotes" aria-label="Allegati interni">
+      {items.map((item) => (
+        <li key={item.id}>
+          <strong>{item.fileName}</strong>
+          {item.state !== "ready" && <small>{item.state === "pending" ? "Caricamento incompleto" : "Rimozione in sospeso"}</small>}
+          <div className="myllo-attachment-actions">
+            {item.state === "ready" && <button className="myllo-quiet-button" type="button" disabled={!!busy}
+              aria-label={`Apri ${item.fileName}`} onClick={() => { void open(item); }}>Apri</button>}
+            {!readOnly && <button className="myllo-quiet-button" type="button" disabled={!!busy}
+              aria-label={`Rimuovi ${item.fileName}`} onClick={() => { void remove(item); }}>
+              {item.state === "deleting" ? "Riprova rimozione" : "Rimuovi"}
+            </button>}
+          </div>
+        </li>
+      ))}
+    </ul>}
+    {preview && <section className="myllo-photo-preview" aria-label="Anteprima foto">
+      {preview.file.mediaType === "image/heic"
+        ? <p className="myllo-subtle">Scarica l’immagine HEIC per aprirla sul dispositivo.</p>
+        : <img src={preview.url} alt={preview.file.fileName} draggable={false} />}
+      <div className="myllo-attachment-actions">
+        <a href={preview.url} download={preview.file.fileName}>Scarica</a>
+        <button className="myllo-quiet-button" type="button" onClick={() => setPreview(undefined)}>Chiudi anteprima</button>
+      </div>
+    </section>}
+  </Screen>;
 }
 
 function Preview() {
@@ -1185,6 +1347,7 @@ const previewScreen: FlowScreen = { id: "preview", header: toolbar, headerHeight
 const priceBookScreen: FlowScreen = { id: "price-book", header: toolbar, headerHeight, render: () => <PriceBook /> };
 const importPriceBookScreen: FlowScreen = { id: "import-price-book", header: toolbar, headerHeight, render: () => <ImportPriceBook /> };
 const clientPickerScreen: FlowScreen = { id: "client-picker", header: toolbar, headerHeight, render: () => <ClientPicker /> };
+const attachmentsScreen: FlowScreen = { id: "attachments", header: toolbar, headerHeight, render: () => <QuoteAttachments /> };
 const clientsScreen: FlowScreen = { id: "clients", header: toolbar, headerHeight, render: () => <ClientPicker directory /> };
 
 function clientDetailsScreen(client: QuoteClient): FlowScreen {
@@ -1305,6 +1468,8 @@ function QuoteEditor({ connected, leave }: { connected?: ConnectedDrafts; leave?
     drafts,
     clients: connected ? catalog.contacts : clients,
     active: active.quote,
+    activeId: active.id,
+    attachmentReady: cloud.isPersisted(active.id),
     resumeAt: active.resumeAt,
     storageStatus,
     online,
