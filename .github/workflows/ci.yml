@@ -18,6 +18,19 @@ jobs:
     name: Verifica e build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+        env:
+          POSTGRES_DB: myllo_ci
+          POSTGRES_PASSWORD: myllo_ci_ephemeral
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d myllo_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     defaults:
       run:
         working-directory: prototype
@@ -25,6 +38,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Migrazioni PostgreSQL e isolamento delle attività
+        working-directory: .
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGDATABASE: myllo_ci
+          PGUSER: postgres
+          PGPASSWORD: myllo_ci_ephemeral
+          PGCONNECT_TIMEOUT: 5
+        run: |
+          psql -X -f database/migrate.psql
+          psql -X -f database/migrate.psql
+          psql -X -f database/tests/workspace-isolation.psql
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version

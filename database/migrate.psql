@@ -1,0 +1,36 @@
+\set ON_ERROR_STOP on
+
+BEGIN;
+SELECT pg_advisory_xact_lock(1297697871, 1);
+
+CREATE SCHEMA IF NOT EXISTS myllo_meta;
+REVOKE ALL ON SCHEMA myllo_meta FROM PUBLIC;
+
+CREATE TABLE IF NOT EXISTS myllo_meta.schema_migrations (
+    version text PRIMARY KEY,
+    applied_at timestamptz NOT NULL DEFAULT now()
+);
+
+SELECT EXISTS (
+    SELECT 1 FROM myllo_meta.schema_migrations WHERE version = '001_operational_model'
+) AS model_applied
+\gset
+\if :model_applied
+    \echo 001_operational_model already applied
+\else
+    \ir migrations/001_operational_model.sql
+    INSERT INTO myllo_meta.schema_migrations (version) VALUES ('001_operational_model');
+\endif
+
+SELECT EXISTS (
+    SELECT 1 FROM myllo_meta.schema_migrations WHERE version = '002_workspace_access'
+) AS access_applied
+\gset
+\if :access_applied
+    \echo 002_workspace_access already applied
+\else
+    \ir migrations/002_workspace_access.sql
+    INSERT INTO myllo_meta.schema_migrations (version) VALUES ('002_workspace_access');
+\endif
+
+COMMIT;
