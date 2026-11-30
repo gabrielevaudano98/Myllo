@@ -455,6 +455,17 @@
   justify-self: start;
 }
 
+.myllo-activity-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.myllo-activity-choice .myllo-secondary {
+  overflow-wrap: anywhere;
+}
+
 .myllo-field {
   display: grid;
   grid-template-rows: 1fr auto;

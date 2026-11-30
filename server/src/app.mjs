@@ -5,6 +5,7 @@ import { HttpError } from "./http-error.mjs";
 import { readBody } from "./request-body.mjs";
 import { attachmentRequest } from "./attachments.mjs";
 import { getQuote, isUuid, listQuotes, saveQuote } from "./quotes.mjs";
+import { businessProfile, createWorkspace, listWorkspaces, updateBusinessProfile } from "./workspaces.mjs";
 
 const maxJsonBytes = 256 * 1024;
 
@@ -46,18 +47,30 @@ export function createApi({ pool, verifyToken, attachmentStore, logError = conso
     try {
       const { pathname, searchParams } = new URL(request.url, "http://localhost");
       if (pathname === "/api/workspaces") {
-        if (!allowedMethod(response, request.method, "GET")) return;
+        if (!allowedMethod(response, request.method, "GET", "POST")) return;
+        const create = request.method === "POST";
+        const actor = await verifyToken(request.headers.authorization, { verifiedEmail: create });
+        const input = create ? await readJson(request) : undefined;
+        const result = await asActor(pool, actor, null, (db) => create ? createWorkspace(db, input) : listWorkspaces(db));
+        reply(response, create ? 201 : 200, result);
+        return;
+      }
+
+      const business = /^\/api\/workspaces\/([^/]+)\/profile$/.exec(pathname);
+      if (business) {
+        if (!allowedMethod(response, request.method, "GET", "PUT")) return;
         const actor = await verifyToken(request.headers.authorization);
-        const workspaces = await asActor(pool, actor, null, async (db) => {
-          const { rows } = await db.query(`
-            SELECT workspace.id, workspace.name, member.role
-            FROM myllo.workspaces AS workspace
-            JOIN myllo.workspace_members AS member ON member.workspace_id = workspace.id
-            ORDER BY workspace.name, workspace.id
-          `);
-          return rows;
+        const workspace = business[1].toLowerCase();
+        if (!isUuid(workspace)) throw new HttpError(400, "invalid_id");
+        const write = request.method === "PUT";
+        const input = write ? await readJson(request) : undefined;
+        const result = await asActor(pool, actor, workspace, async (db) => {
+          const membership = await requireWorkspace(db, workspace, false);
+          if (!write) return businessProfile(db, workspace);
+          if (membership.role !== "owner") throw new HttpError(403, "owner_required");
+          return updateBusinessProfile(db, workspace, input);
         });
-        reply(response, 200, { workspaces });
+        reply(response, 200, result);
         return;
       }
 

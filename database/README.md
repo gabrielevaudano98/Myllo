@@ -28,7 +28,9 @@ SELECT set_config('myllo.user_id', $1, true),
 COMMIT;
 ```
 
-La selezione dell’attività mostra soltanto le attività associate all’utente. I ruoli titolare ed editor possono modificare i record operativi. Il ruolo di sola lettura può consultarli. Le modifiche alle appartenenze e la creazione della prima attività appartengono al flusso amministrativo del backend. Le credenziali SQL e l’impostazione del contesto di richiesta restano al server.
+La selezione mostra soltanto le attività associate all’utente. Titolare ed editor possono modificare i record operativi. Il ruolo di sola lettura può consultarli. Solo il titolare può aggiornare i dati aziendali della propria attività.
+
+La creazione della prima attività richiede un account con email verificata dall’API. Una funzione SQL con privilegi circoscritti usa l’identità della transazione e crea attività e appartenenza come titolare insieme. Un blocco per account serializza le richieste concorrenti. Il ruolo applicativo può eseguire questa funzione e aggiornare le colonne del profilo autorizzate da RLS. Le credenziali SQL e il contesto della richiesta restano al server.
 
 ## Migrazioni e ambienti
 

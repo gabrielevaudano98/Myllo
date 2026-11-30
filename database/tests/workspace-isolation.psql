@@ -55,7 +55,7 @@ END;
 $$;
 
 SELECT myllo_test.assert_true(
-    (SELECT count(*) FROM myllo_meta.schema_migrations) = 4, 'all migration versions recorded once'
+    (SELECT count(*) FROM myllo_meta.schema_migrations) = 5, 'all migration versions recorded once'
 );
 
 INSERT INTO myllo.workspaces (id, name) VALUES (:'a', 'Attività A'), (:'b', 'Attività B');
@@ -89,6 +89,14 @@ SELECT myllo_test.assert_true(
     AND (SELECT count(*) FROM myllo.contacts) = 0
     AND (SELECT count(*) FROM myllo.attachments) = 0,
     'no business data without a verified request context'
+);
+SELECT myllo_test.expect_error(
+    'SELECT myllo.create_first_workspace(''Richiesta senza identità'')', '42501',
+    'first activity requires an actor in the transaction'
+);
+SELECT myllo_test.expect_error(
+    'INSERT INTO myllo.workspaces (name) VALUES (''Creazione diretta'')', '42501',
+    'the runtime can create an activity only through the scoped function'
 );
 
 SELECT set_config('myllo.user_id', 'actor-a', true),

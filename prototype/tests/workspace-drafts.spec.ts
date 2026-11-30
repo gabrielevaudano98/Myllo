@@ -4,37 +4,43 @@ import { fileURLToPath } from "node:url";
 import { draftKey, exampleQuote, newQuote } from "../src/quote-drafts";
 import { priceKey, type PriceEntry } from "../src/price-book";
 import type { QuoteClient } from "../src/quote-clients";
-import type { PhotoAttachment, WorkspaceQuote } from "../src/workspace-api";
+import type { BusinessProfile, PhotoAttachment, Workspace, WorkspaceQuote } from "../src/workspace-api";
 
 const activityA = "aaaaaaaa-0000-4000-8000-000000000001";
 const activityB = "bbbbbbbb-0000-4000-8000-000000000002";
 const activityC = "cccccccc-0000-4000-8000-000000000003";
+const activityD = "dddddddd-0000-4000-8000-000000000004";
 const id = "40000000-0000-4000-8000-000000000001";
 const alice = { id: "alice", email: "alice@example.test", emailVerified: true };
 const bob = { id: "bob", email: "bob@example.test", emailVerified: true };
 const viewer = { id: "viewer", email: "viewer@example.test", emailVerified: true };
+const newOwner = { id: "new-owner", email: "nuovo@example.test", emailVerified: true };
 
 async function fixture(page: Page, origin: string | undefined, account: typeof alice | null = null) {
-  const memberships = {
+  const memberships: Record<string, Workspace[]> = {
     [alice.id]: [
       { id: activityA, name: "Finiture Alba", role: "owner" },
       { id: activityC, name: "Laboratorio Alba", role: "editor" },
     ],
     [bob.id]: [{ id: activityB, name: "Bottega Bruno", role: "owner" }],
     [viewer.id]: [{ id: activityB, name: "Bottega Bruno", role: "viewer" }],
+    [newOwner.id]: [],
   };
   const atelier = new Map<string, WorkspaceQuote>();
   const bottega = new Map<string, WorkspaceQuote>([[id, {
     id, version: 1, resumeAt: null, contactId: null, siteId: null, dealId: null,
     draft: { ...newQuote("corpo"), title: "Facciata di Bruno", client: "Cliente Bruno", amount: "380" },
   }]]);
-  const activityDrafts = { [activityA]: atelier, [activityB]: bottega, [activityC]: new Map<string, WorkspaceQuote>() };
+  const newDrafts = new Map<string, WorkspaceQuote>();
+  const activityDrafts = { [activityA]: atelier, [activityB]: bottega, [activityC]: new Map<string, WorkspaceQuote>(), [activityD]: newDrafts };
   const contacts: Record<string, QuoteClient[]> = {
     [activityA]: [],
     [activityB]: [{ id: randomUUID(), name: "Cliente Bruno" }],
     [activityC]: [],
+    [activityD]: [],
   };
-  const prices: Record<string, PriceEntry[]> = { [activityA]: [], [activityB]: [], [activityC]: [] };
+  const prices: Record<string, PriceEntry[]> = { [activityA]: [], [activityB]: [], [activityC]: [], [activityD]: [] };
+  const profiles = new Map<string, BusinessProfile>();
   const photos = new Map<string, PhotoAttachment & { bytes: Buffer }>();
   let photoInterrupted = false;
   const exp = Math.floor(Date.now() / 1000) + 900;
@@ -56,7 +62,7 @@ async function fixture(page: Page, origin: string | undefined, account: typeof a
     }
     if (path === "email") {
       const { email } = route.request().postDataJSON();
-      account = [alice, bob, viewer].find((item) => item.email === email) ?? null;
+      account = [alice, bob, viewer, newOwner].find((item) => item.email === email) ?? null;
       return route.fulfill({ json: account ? { user: account, token: "session-test" } : null, headers });
     }
     if (path === "get-session") {
@@ -77,10 +83,28 @@ async function fixture(page: Page, origin: string | undefined, account: typeof a
     const workspaces = memberships[account.id];
     const url = new URL(route.request().url());
     const [, , , workspace, resource, quoteId, subresource, photoId] = url.pathname.split("/");
-    if (!workspace) return route.fulfill({ json: { workspaces } });
+    const method = route.request().method();
+    if (!workspace) {
+      if (method === "GET") return route.fulfill({ json: { workspaces } });
+      if (workspaces.length) return route.fulfill({ status: 409, json: { error: "workspace_exists" } });
+      const { name } = route.request().postDataJSON();
+      const created = { id: activityD, name, role: "owner" } as const;
+      workspaces.push(created);
+      return route.fulfill({ status: 201, json: { workspace: created } });
+    }
     const membership = workspaces.find((item) => item.id === workspace);
     if (!membership) return route.fulfill({ status: 404, json: { error: "not_found" } });
-    const method = route.request().method();
+    if (resource === "profile") {
+      const current = profiles.get(workspace) ?? { id: workspace, name: membership.name, email: "", phone: "", address: "", taxNumber: "", version: 1 };
+      if (method === "GET") return route.fulfill({ json: { profile: current } });
+      if (membership.role !== "owner") return route.fulfill({ status: 403, json: { error: "owner_required" } });
+      const { expectedVersion, ...changes } = route.request().postDataJSON();
+      if (expectedVersion !== current.version) return route.fulfill({ status: 409, json: { error: "profile_conflict" } });
+      const profile = { ...current, ...changes, version: current.version + 1 };
+      profiles.set(workspace, profile);
+      membership.name = profile.name;
+      return route.fulfill({ json: { profile } });
+    }
     if (method !== "GET" && membership.role === "viewer") {
       return route.fulfill({ status: 403, json: { error: "read_only" } });
     }
@@ -147,7 +171,7 @@ async function fixture(page: Page, origin: string | undefined, account: typeof a
     rows.set(quoteId, quote);
     return route.fulfill({ status: previous ? 200 : 201, json: { quote } });
   });
-  return { atelier, bottega, contacts, prices, photos, interruptPhoto: () => { photoInterrupted = true; } };
+  return { atelier, bottega, contacts, prices, photos, profiles, newDrafts, interruptPhoto: () => { photoInterrupted = true; } };
 }
 
 async function signIn(page: Page, email: string) {
@@ -165,8 +189,8 @@ test("salva nell’attività, recupera un conflitto come copia e cambia account"
   }, { key: draftKey, quote: { ...exampleQuote(), title: "Bozza locale privata" } });
   await page.goto("/");
   await signIn(page, alice.email);
-  await expect(page.getByRole("button", { name: "Bottega Bruno" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Finiture Alba" }).click();
+  await expect(page.getByRole("button", { name: "Bottega Bruno", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Finiture Alba", exact: true }).click();
   await expect(page.getByText("Nessuna bozza salvata.")).toBeVisible();
   await expect(page.getByText("Bozza locale privata")).toHaveCount(0);
   await page.getByRole("button", { name: /^A corpo / }).click();
@@ -188,20 +212,20 @@ test("salva nell’attività, recupera un conflitto come copia e cambia account"
   expect(bottega.size).toBe(1);
 
   await page.reload();
-  await page.getByRole("button", { name: "Finiture Alba" }).click();
+  await page.getByRole("button", { name: "Finiture Alba", exact: true }).click();
   await page.getByRole("button", { name: /Mia modifica.*A corpo/ }).click();
   await expect(title).toHaveValue("Mia modifica");
   expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "[]").map(({ id }) => id), draftKey)).toEqual(["bozza-demo"]);
   await page.getByRole("button", { name: "Indietro" }).click();
   await page.getByRole("button", { name: "Cambia attività" }).click();
-  await page.getByRole("button", { name: "Laboratorio Alba" }).click();
+  await page.getByRole("button", { name: "Laboratorio Alba", exact: true }).click();
   await expect(page.getByText("Nessuna bozza salvata.")).toBeVisible();
   await expect(page.getByText("Mia modifica")).toHaveCount(0);
   await page.getByRole("button", { name: "Cambia attività" }).click();
   await page.getByRole("button", { name: "Esci", exact: true }).click();
   await signIn(page, bob.email);
-  await expect(page.getByRole("button", { name: "Finiture Alba" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Bottega Bruno" }).click();
+  await expect(page.getByRole("button", { name: "Finiture Alba", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Bottega Bruno", exact: true }).click();
   await expect(page.getByRole("button", { name: /Facciata di Bruno/ })).toBeVisible();
   await expect(page.getByText("Mia modifica")).toHaveCount(0);
 });
@@ -209,18 +233,48 @@ test("salva nell’attività, recupera un conflitto come copia e cambia account"
 test("chi ha accesso in sola lettura può consultare una bozza senza modificarla", async ({ page, baseURL }) => {
   await fixture(page, baseURL, viewer);
   await page.goto("/");
-  await page.getByRole("button", { name: "Bottega Bruno · Sola lettura" }).click();
+  await page.getByRole("button", { name: "Dati attività Bottega Bruno", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Nome dell’attività" })).toHaveAttribute("readonly", "");
+  await expect(page.getByRole("button", { name: "Salva dati attività" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Torna alle attività" }).click();
+  await page.getByRole("button", { name: "Bottega Bruno · Sola lettura", exact: true }).click();
   await expect(page.getByRole("button", { name: /^A corpo / })).toHaveCount(0);
   await page.getByRole("button", { name: /Facciata di Bruno/ }).click();
   await expect(page.getByRole("textbox", { name: "Nome del lavoro" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Apri anteprima" })).toBeEnabled();
 });
 
+test("crea la prima attività, salva un preventivo e completa i dati aziendali", async ({ page, baseURL }) => {
+  test.setTimeout(45_000);
+  const { profiles, newDrafts } = await fixture(page, baseURL, newOwner);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Crea la tua prima attività" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Crea attività" })).toBeDisabled();
+  await page.getByRole("textbox", { name: "Nome dell’attività" }).fill("Studio Pareti");
+  await page.getByRole("button", { name: "Crea attività" }).click();
+  await page.getByRole("button", { name: /^A corpo / }).click();
+  await page.getByRole("textbox", { name: "Nome del lavoro" }).fill("Prima finitura");
+  await expect(page.getByText("Bozza salvata nell’attività", { exact: true })).toBeVisible();
+  expect([...newDrafts.values()].map(({ draft }) => draft.title)).toEqual(["Prima finitura"]);
+  await page.getByRole("button", { name: "Indietro" }).click();
+  await page.getByRole("button", { name: "Cambia attività" }).click();
+  await page.getByRole("button", { name: "Dati attività Studio Pareti", exact: true }).click();
+  await page.getByRole("textbox", { name: "Nome dell’attività" }).fill("Studio Pareti Alba");
+  await page.getByRole("textbox", { name: "Email dell’attività" }).fill("studio@example.test");
+  await page.getByRole("textbox", { name: "Partita IVA o codice fiscale" }).fill("12345678901");
+  await page.getByRole("button", { name: "Salva dati attività" }).click();
+  await expect(page.getByRole("status")).toContainText("Dati dell’attività salvati.");
+  expect(profiles.get(activityD)).toMatchObject({ name: "Studio Pareti Alba", email: "studio@example.test", version: 2 });
+  await page.getByRole("button", { name: "Torna alle attività" }).click();
+  await page.getByRole("button", { name: "Studio Pareti Alba", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Prima finitura/ })).toBeVisible();
+});
+
 test("collega un cliente e conserva il prezzo scelto quando cambia il listino", async ({ page, baseURL }) => {
   test.setTimeout(45_000);
   const { atelier, contacts, prices } = await fixture(page, baseURL, alice);
   await page.goto("/");
-  await page.getByRole("button", { name: "Finiture Alba" }).click();
+  await page.getByRole("button", { name: "Finiture Alba", exact: true }).click();
   await page.getByRole("button", { name: "Listino", exact: true }).click();
   await page.getByRole("button", { name: "Nuova lavorazione" }).click();
   await page.getByRole("textbox", { name: "Nome della lavorazione" }).fill("Finitura portone");
@@ -266,7 +320,7 @@ test("importa l’Excel nel listino dell’attività selezionata", async ({ page
   test.setTimeout(35_000);
   const { prices } = await fixture(page, baseURL, alice);
   await page.goto("/");
-  await page.getByRole("button", { name: "Finiture Alba" }).click();
+  await page.getByRole("button", { name: "Finiture Alba", exact: true }).click();
   await page.getByRole("button", { name: "Listino", exact: true }).click();
   await page.getByRole("button", { name: "Importa Excel" }).click();
   await page.locator('input[type="file"]').setInputFiles(fileURLToPath(new URL("./fixtures/listino.xlsx", import.meta.url)));
@@ -283,7 +337,7 @@ test("ritenta una foto nelle note interne e la lascia fuori dall’anteprima cli
   test.setTimeout(45_000);
   const { photos, interruptPhoto } = await fixture(page, baseURL, alice);
   await page.goto("/");
-  await page.getByRole("button", { name: "Finiture Alba" }).click();
+  await page.getByRole("button", { name: "Finiture Alba", exact: true }).click();
   await page.getByRole("button", { name: /^A corpo / }).click();
   await page.getByRole("textbox", { name: "Nome del lavoro" }).fill("Finitura soggiorno");
   await page.getByRole("textbox", { name: "Cliente", exact: true }).fill("Cliente di prova");

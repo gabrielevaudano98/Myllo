@@ -2,7 +2,7 @@ import { createRemoteJWKSet, errors, jwtVerify } from "jose";
 import { HttpError } from "./http-error.mjs";
 
 export function tokenVerifier(issuer, keySet, { requireVerifiedEmail = false } = {}) {
-  return async (authorization) => {
+  return async (authorization, { verifiedEmail = false } = {}) => {
     const token = /^Bearer ([^\s,]+)$/i.exec(authorization ?? "")?.[1];
     if (!token) throw new HttpError(401, "unauthorized");
 
@@ -25,7 +25,7 @@ export function tokenVerifier(issuer, keySet, { requireVerifiedEmail = false } =
     if (typeof claims.sub !== "string" || !claims.sub.trim() || !claims.sub.isWellFormed() || claims.sub.includes("\0")) {
       throw new HttpError(401, "unauthorized");
     }
-    if (requireVerifiedEmail && claims.emailVerified !== true) throw new HttpError(403, "email_unverified");
+    if ((requireVerifiedEmail || verifiedEmail) && claims.emailVerified !== true) throw new HttpError(403, "email_unverified");
     return claims.sub;
   };
 }

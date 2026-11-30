@@ -55,4 +55,15 @@ SELECT EXISTS (
     INSERT INTO myllo_meta.schema_migrations (version) VALUES ('004_photo_uploads');
 \endif
 
+SELECT EXISTS (
+    SELECT 1 FROM myllo_meta.schema_migrations WHERE version = '005_workspace_profile'
+) AS workspace_profile_applied
+\gset
+\if :workspace_profile_applied
+    \echo 005_workspace_profile already applied
+\else
+    \ir migrations/005_workspace_profile.sql
+    INSERT INTO myllo_meta.schema_migrations (version) VALUES ('005_workspace_profile');
+\endif
+
 COMMIT;

@@ -29,6 +29,8 @@ Le bozze supportano fino a 20 foto, ciascuna fino a 12 MiB, in JPEG, PNG, WebP o
 | Richiesta | Risposta |
 | --- | --- |
 | `GET /api/workspaces` | Attività a cui l’utente appartiene e il ruolo associato. |
+| `POST /api/workspaces` | Crea la prima attività da `name` e associa l’account autenticato come titolare. L’email deve risultare verificata nel JWT. Un account già associato riceve `409 workspace_exists` e può ricaricare l’elenco. |
+| `GET`, `PUT /api/workspaces/{activityId}/profile` | I membri consultano nome, recapiti, sede e identificativo fiscale. Il titolare può aggiornare i dati con `expectedVersion` e riceve `409 profile_conflict` se la scheda è stata modificata. |
 | `GET /api/workspaces/{activityId}/quotes` | Metadati di massimo 50 bozze per pagina, in ordine di creazione decrescente. Passare `nextCursor` come `after`. Il filtro facoltativo `contactId` restituisce le bozze collegate alla scheda cliente. |
 | `GET /api/workspaces/{activityId}/quotes/{quoteId}` | Bozza completa, campi collegati e versione corrente. |
 | `PUT /api/workspaces/{activityId}/quotes/{quoteId}` | Crea o aggiorna la bozza da un corpo JSON di massimo 256 KiB. |
