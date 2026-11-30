@@ -10,9 +10,9 @@ const activityA = "aaaaaaaa-0000-4000-8000-000000000001";
 const activityB = "bbbbbbbb-0000-4000-8000-000000000002";
 const activityC = "cccccccc-0000-4000-8000-000000000003";
 const id = "40000000-0000-4000-8000-000000000001";
-const alice = { id: "alice", email: "alice@example.test" };
-const bob = { id: "bob", email: "bob@example.test" };
-const viewer = { id: "viewer", email: "viewer@example.test" };
+const alice = { id: "alice", email: "alice@example.test", emailVerified: true };
+const bob = { id: "bob", email: "bob@example.test", emailVerified: true };
+const viewer = { id: "viewer", email: "viewer@example.test", emailVerified: true };
 
 async function fixture(page: Page, origin: string | undefined, account: typeof alice | null = null) {
   const memberships = {

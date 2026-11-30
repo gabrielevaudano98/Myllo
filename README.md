@@ -7,6 +7,7 @@ La pianificazione vive nelle [milestone di GitHub](https://github.com/gabrieleva
 I [casi campione del preventivatore](docs/casi-preventivo.md) descrivono misure, importi attesi e PDF fittizi.
 Le [fondamenta dati](database/README.md) documentano le migrazioni PostgreSQL e la prova di isolamento fra attività.
 L’[API Myllo](server/README.md) documenta il servizio autenticato e le prove HTTP su PostgreSQL.
+La [configurazione delle email di accesso](docs/email-account.md) descrive il collegamento Neon Auth e Brevo e le prove su conferma e recupero.
 
 ## Sviluppo locale
 
