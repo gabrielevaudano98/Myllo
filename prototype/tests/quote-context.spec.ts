@@ -7,6 +7,9 @@ async function downloadFormats(page: Page, slug: string, total: string) {
     const choice = page.getByRole("button", { name: label, exact: true });
     await choice.click();
     await expect(choice).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByText(format === "sintetico"
+      ? "Riepiloga le lavorazioni e gli importi."
+      : "Mostra il calcolo delle voci con misure o quantità.")).toBeVisible();
     await expect(document).toContainText(total);
     const [download] = await Promise.all([
       page.waitForEvent("download", { timeout: 10_000 }),
