@@ -1,12 +1,12 @@
 import "@fontsource/work-sans/latin-400.css";
 import "@fontsource/work-sans/latin-600.css";
 import "@fontsource/newsreader/latin-500.css";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
 import { IconArrowLeft, IconChevronRight, IconFileDownload, IconFileText, IconLock, IconPlus, IconRulerMeasure, IconTag } from "@tabler/icons-react";
 import { FlowStack, KeyboardInput, KeyboardTextarea, MobileScroll, useFlow, useKeyboard, type FlowControls, type FlowScreen } from "./mobile";
 import {
   calculateRoom, calculateWorkItem, formatArea, quoteDocument, roomSurface, workItemFromPrice,
-  validateQuote, type PdfFormat, type Quote, type QuoteKind, type Room, type WorkItem,
+  validateQuote, type PdfFormat, type Quote, type QuoteIssue, type QuoteKind, type Room, type WorkItem,
 } from "./quote";
 import { draftKey, loadDrafts, newQuote, newRoom, saveDraftChange, type Draft, type DraftChange } from "./quote-drafts";
 import { loadPriceBook, priceCategories, priceUnits, savePriceEntry, type PriceCategory, type PriceEntry, type PriceUnit } from "./price-book";
@@ -26,6 +26,7 @@ type QuoteState = {
 };
 
 const QuoteContext = createContext<QuoteState | null>(null);
+const QuoteIssueContext = createContext<QuoteIssue | null>(null);
 
 function useQuote() {
   const state = useContext(QuoteContext);
@@ -169,7 +170,7 @@ function Home() {
 }
 
 function Field({
-  label, value, onChange, numeric = false, multiline = false, placeholder,
+  label, value, onChange, numeric = false, multiline = false, placeholder, quoteField,
 }: {
   label: string;
   value: string;
@@ -177,20 +178,31 @@ function Field({
   numeric?: boolean;
   multiline?: boolean;
   placeholder?: string;
+  quoteField?: string;
 }) {
   const keyboard = useKeyboard();
+  const issue = useContext(QuoteIssueContext);
+  const fieldId = useId();
+  const error = quoteField && issue?.field === quoteField ? issue.message : undefined;
+  const validation = {
+    "data-quote-field": quoteField,
+    "aria-invalid": error ? true : undefined,
+    "aria-describedby": error ? `${fieldId}-error` : undefined,
+    "aria-labelledby": error ? `${fieldId}-label` : undefined,
+  };
   const blur = (event: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     if (!event.relatedTarget?.matches("input, textarea")) keyboard.hide();
   };
 
   return (
     <label className="myllo-field">
-      <span>{label}</span>
+      <span id={`${fieldId}-label`}>{label}</span>
       {multiline ? (
-        <KeyboardTextarea value={value} placeholder={placeholder} rows={3} onBlur={blur} onChange={(event) => onChange(event.target.value)} />
+        <KeyboardTextarea {...validation} value={value} placeholder={placeholder} rows={3} onBlur={blur} onChange={(event) => onChange(event.target.value)} />
       ) : (
-        <KeyboardInput value={value} placeholder={placeholder} inputMode={numeric ? "decimal" : "text"} onBlur={blur} onChange={(event) => onChange(event.target.value)} />
+        <KeyboardInput {...validation} value={value} placeholder={placeholder} inputMode={numeric ? "decimal" : "text"} onBlur={blur} onChange={(event) => onChange(event.target.value)} />
       )}
+      {error && <span className="myllo-field-error" id={`${fieldId}-error`}>{error}</span>}
     </label>
   );
 }
@@ -313,12 +325,12 @@ function EditPrice({ entry, onAdd }: { entry?: PriceEntry; onAdd?: (entry: Price
   );
 }
 
-function PriceField({ label, actionLabel, value, unit, onChange }: {
-  label: string; actionLabel: string; value: string; unit: PriceUnit; onChange: (rate: string) => void;
+function PriceField({ label, actionLabel, value, unit, onChange, quoteField }: {
+  label: string; actionLabel: string; value: string; unit: PriceUnit; onChange: (rate: string) => void; quoteField: string;
 }) {
   const flow = useFlow();
   return <div className="myllo-price-field">
-    <Field numeric label={label} value={value} placeholder="0,00" onChange={onChange} />
+    <Field numeric label={label} value={value} placeholder="0,00" onChange={onChange} quoteField={quoteField} />
     <button className="myllo-quiet-button" type="button" aria-label={actionLabel}
       onClick={() => flow.push(pickPriceScreen((entry) => onChange(entry.rate), unit))}>Dal listino</button>
   </div>;
@@ -326,6 +338,7 @@ function PriceField({ label, actionLabel, value, unit, onChange }: {
 
 function RoomEditor({ room, index, onUpdate, onRemove }: { room: Room; index: number; onUpdate: (changes: Partial<Room>) => void; onRemove?: () => void }) {
   const keyboard = useKeyboard();
+  const section = `ambiente:${room.id}`;
   const result = calculateRoom(room);
   const surface = roomSurface(room);
   const hasWalls = surface !== "soffitto";
@@ -337,9 +350,9 @@ function RoomEditor({ room, index, onUpdate, onRemove }: { room: Room; index: nu
   ] as const;
 
   return (
-    <fieldset className="myllo-room" data-quote-section={`ambiente:${room.id}`}>
+    <fieldset className="myllo-room" data-quote-section={section}>
       <legend>Ambiente {index + 1}</legend>
-      <Field label="Nome ambiente" value={room.name} onChange={(name) => onUpdate({ name })} />
+      <Field label="Nome ambiente" value={room.name} onChange={(name) => onUpdate({ name })} quoteField={`${section}:name`} />
       <div className="myllo-surface-field">
         <p>Superfici da tinteggiare</p>
         <div className="myllo-formats myllo-surfaces" role="group" aria-label="Superfici da tinteggiare">
@@ -352,17 +365,17 @@ function RoomEditor({ room, index, onUpdate, onRemove }: { room: Room; index: nu
         </div>
       </div>
       <div className={hasWalls ? "myllo-fields-grid myllo-dimensions" : "myllo-fields-grid"}>
-        <Field numeric label="Larghezza (m)" value={room.width} placeholder="0,00" onChange={(width) => onUpdate({ width })} />
-        <Field numeric label="Lunghezza (m)" value={room.length} placeholder="0,00" onChange={(length) => onUpdate({ length })} />
-        {hasWalls && <Field numeric label="Altezza (m)" value={room.height} placeholder="0,00" onChange={(height) => onUpdate({ height })} />}
+        <Field numeric label="Larghezza (m)" value={room.width} placeholder="0,00" onChange={(width) => onUpdate({ width })} quoteField={`${section}:width`} />
+        <Field numeric label="Lunghezza (m)" value={room.length} placeholder="0,00" onChange={(length) => onUpdate({ length })} quoteField={`${section}:length`} />
+        {hasWalls && <Field numeric label="Altezza (m)" value={room.height} placeholder="0,00" onChange={(height) => onUpdate({ height })} quoteField={`${section}:height`} />}
       </div>
       {hasWalls && (
         <div className="myllo-fields-grid myllo-wall-pricing">
-          <Field numeric label="Aperture da sottrarre (m²)" value={room.openings} placeholder="0,00" onChange={(openings) => onUpdate({ openings })} />
-          <PriceField label="Prezzo pareti (€/m²)" actionLabel="Dal listino per le pareti" value={room.rate} unit="m²" onChange={(rate) => onUpdate({ rate })} />
+          <Field numeric label="Aperture da sottrarre (m²)" value={room.openings} placeholder="0,00" onChange={(openings) => onUpdate({ openings })} quoteField={`${section}:openings`} />
+          <PriceField label="Prezzo pareti (€/m²)" actionLabel="Dal listino per le pareti" value={room.rate} unit="m²" onChange={(rate) => onUpdate({ rate })} quoteField={`${section}:rate`} />
         </div>
       )}
-      {hasCeiling && <PriceField label="Prezzo soffitto (€/m²)" actionLabel="Dal listino per il soffitto" value={room.ceilingRate ?? ""} unit="m²" onChange={(ceilingRate) => onUpdate({ ceilingRate })} />}
+      {hasCeiling && <PriceField label="Prezzo soffitto (€/m²)" actionLabel="Dal listino per il soffitto" value={room.ceilingRate ?? ""} unit="m²" onChange={(ceilingRate) => onUpdate({ ceilingRate })} quoteField={`${section}:ceilingRate`} />}
       {result && (
         <dl className="myllo-calculation">
           {result.walls && <>
@@ -387,12 +400,13 @@ function WorkItemEditor({ item, onUpdate, onRemove }: {
   item: WorkItem; onUpdate: (changes: Partial<WorkItem>) => void; onRemove: () => void;
 }) {
   const result = calculateWorkItem(item);
+  const fieldPrefix = `voce:${item.id}`;
   return (
     <fieldset className="myllo-work-item">
       <legend>{item.name}</legend>
       <div className={item.unit === "corpo" ? undefined : "myllo-fields-grid"}>
-        {item.unit !== "corpo" && <Field numeric label={`Quantità (${item.unit})`} value={item.quantity} onChange={(quantity) => onUpdate({ quantity })} />}
-        <Field numeric label={item.unit === "corpo" ? "Importo voce a corpo (€)" : "Prezzo unitario (€)"} value={item.rate} onChange={(rate) => onUpdate({ rate })} />
+        {item.unit !== "corpo" && <Field numeric label={`Quantità (${item.unit})`} value={item.quantity} onChange={(quantity) => onUpdate({ quantity })} quoteField={`${fieldPrefix}:quantity`} />}
+        <Field numeric label={item.unit === "corpo" ? "Importo voce a corpo (€)" : "Prezzo unitario (€)"} value={item.rate} onChange={(rate) => onUpdate({ rate })} quoteField={`${fieldPrefix}:rate`} />
       </div>
       <div className="myllo-work-total">
         <button className="myllo-quiet-button" type="button" onClick={onRemove} aria-label={`Rimuovi ${item.name}`}>Rimuovi</button>
@@ -428,13 +442,25 @@ function WorkItems() {
   );
 }
 
+function revealInEditor(target: HTMLElement) {
+  const viewport = target.closest<HTMLElement>(".mobile-scroll");
+  if (!viewport) return;
+
+  const bounds = viewport.getBoundingClientRect();
+  if (!bounds.height) return;
+  // The phone preview can be scaled. Move only the editor's scroll area.
+  const distance = target.getBoundingClientRect().top - bounds.top;
+  viewport.scrollTop += distance * viewport.offsetHeight / bounds.height;
+}
+
 function Editor() {
   const flow = useFlow();
   const { active, resumeAt, rememberSection, update, storageStatus } = useQuote();
   const [initialSection] = useState(resumeAt);
   const form = useRef<HTMLFormElement>(null);
-  const [error, setError] = useState("");
+  const [attempted, setAttempted] = useState(false);
   const quote = active;
+  const issue = attempted ? validateQuote(quote) : null;
   const storageMessage = {
     saved: "Bozza salvata su questo dispositivo",
     saving: "Salvataggio in corso…",
@@ -445,14 +471,7 @@ function Editor() {
     if (!initialSection || initialSection === "dati") return;
     const sections = form.current?.querySelectorAll<HTMLElement>("[data-quote-section]");
     const target = Array.from(sections ?? []).find((section) => section.dataset.quoteSection === initialSection);
-    const viewport = target?.closest<HTMLElement>(".mobile-scroll");
-    if (!target || !viewport) return;
-
-    const bounds = viewport.getBoundingClientRect();
-    if (!bounds.height) return;
-    // The phone preview can be scaled. Move only the editor's scroll area.
-    const distance = target.getBoundingClientRect().top - bounds.top;
-    viewport.scrollTop += distance * viewport.offsetHeight / bounds.height;
+    if (target) revealInEditor(target);
   }, [initialSection]);
 
   function trackSection(event: SyntheticEvent) {
@@ -463,56 +482,69 @@ function Editor() {
 
   function preview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const message = validateQuote(quote);
-    setError(message || "");
-    if (!message) flow.push(previewScreen);
+    const problem = validateQuote(quote);
+    setAttempted(Boolean(problem));
+    if (!problem) {
+      flow.push(previewScreen);
+      return;
+    }
+
+    const fieldKey = problem.field;
+    if (fieldKey) requestAnimationFrame(() => {
+      const field = form.current?.querySelector<HTMLElement>(`[data-quote-field="${CSS.escape(fieldKey)}"]`);
+      if (!field) return;
+      revealInEditor(field.closest<HTMLElement>(".myllo-field") ?? field);
+      field.focus({ preventScroll: true });
+    });
   }
 
   return (
     <Screen id="editor" className="myllo-inner">
       <h1>{quote.kind === "misura" ? "Preventivo a misura" : "Preventivo a corpo"}</h1>
       <p className="myllo-subtle">{storageMessage}</p>
-      <form ref={form} className="myllo-form" onClickCapture={trackSection} onChangeCapture={trackSection} onSubmit={preview} noValidate>
-        <div className="myllo-project-fields" data-quote-section="dati">
-          <Field label="Nome del lavoro" value={quote.title} placeholder="Tinteggiatura appartamento" onChange={(title) => update({ title })} />
-          <Field label="Cliente" value={quote.client} placeholder="Nome o ragione sociale" onChange={(client) => update({ client })} />
-        </div>
-        {quote.kind === "misura" ? (
-          <>
-            {quote.rooms.map((room, index) => (
-              <RoomEditor
-                key={room.id}
-                room={room}
-                index={index}
-                onUpdate={(changes) => update((saved) => ({ rooms: saved.rooms.map((item) => item.id === room.id ? { ...item, ...changes } : item) }))}
-                onRemove={quote.rooms.length > 1 ? () => update((saved) => ({ rooms: saved.rooms.filter((item) => item.id !== room.id) })) : undefined}
-              />
-            ))}
-            <button className="myllo-secondary" type="button" data-quote-section="aggiungi-ambiente" onClick={() => {
-              const id = crypto.randomUUID();
-              update((saved) => ({ rooms: [...saved.rooms, newRoom(saved.rooms.length + 1, id)] }));
-            }}>
-              <IconPlus size={19} stroke={1.8} aria-hidden="true" /> Aggiungi ambiente
-            </button>
-          </>
-        ) : (
-          <div data-quote-section="importo">
-            <PriceField label="Importo a corpo (€)" actionLabel="Dal listino per il lavoro a corpo" value={quote.amount} unit="corpo" onChange={(amount) => update({ amount })} />
+      <QuoteIssueContext.Provider value={issue}>
+        <form ref={form} className="myllo-form" onClickCapture={trackSection} onChangeCapture={trackSection} onSubmit={preview} noValidate>
+          <div className="myllo-project-fields" data-quote-section="dati">
+            <Field label="Nome del lavoro" value={quote.title} placeholder="Tinteggiatura appartamento" onChange={(title) => update({ title })} quoteField="title" />
+            <Field label="Cliente" value={quote.client} placeholder="Nome o ragione sociale" onChange={(client) => update({ client })} quoteField="client" />
           </div>
-        )}
-        <WorkItems />
-        <section className="myllo-editor-section" aria-label="Descrizione per il cliente" data-quote-section="descrizione">
-          <h2>Descrizione per il cliente</h2>
-          <Field multiline label="Lavorazioni incluse" value={quote.includes} onChange={(includes) => update({ includes })} />
-          <Field multiline label="Esclusioni" value={quote.excludes} onChange={(excludes) => update({ excludes })} />
-        </section>
-        <section className="myllo-editor-section myllo-private" aria-label="Note di lavoro" data-quote-section="note">
-          <p><IconLock size={17} stroke={1.8} aria-hidden="true" /> Visibili solo a te</p>
-          <Field multiline label="Note interne" value={quote.notes} placeholder="Supporto, tinta o campione" onChange={(notes) => update({ notes })} />
-        </section>
-        {error && <p className="myllo-error" role="alert">{error}</p>}
-        <button className="myllo-primary" type="submit">Apri anteprima</button>
-      </form>
+          {quote.kind === "misura" ? (
+            <>
+              {quote.rooms.map((room, index) => (
+                <RoomEditor
+                  key={room.id}
+                  room={room}
+                  index={index}
+                  onUpdate={(changes) => update((saved) => ({ rooms: saved.rooms.map((item) => item.id === room.id ? { ...item, ...changes } : item) }))}
+                  onRemove={quote.rooms.length > 1 ? () => update((saved) => ({ rooms: saved.rooms.filter((item) => item.id !== room.id) })) : undefined}
+                />
+              ))}
+              <button className="myllo-secondary" type="button" data-quote-section="aggiungi-ambiente" onClick={() => {
+                const id = crypto.randomUUID();
+                update((saved) => ({ rooms: [...saved.rooms, newRoom(saved.rooms.length + 1, id)] }));
+              }}>
+                <IconPlus size={19} stroke={1.8} aria-hidden="true" /> Aggiungi ambiente
+              </button>
+            </>
+          ) : (
+            <div data-quote-section="importo">
+              <PriceField label="Importo a corpo (€)" actionLabel="Dal listino per il lavoro a corpo" value={quote.amount} unit="corpo" onChange={(amount) => update({ amount })} quoteField="amount" />
+            </div>
+          )}
+          <WorkItems />
+          <section className="myllo-editor-section" aria-label="Descrizione per il cliente" data-quote-section="descrizione">
+            <h2>Descrizione per il cliente</h2>
+            <Field multiline label="Lavorazioni incluse" value={quote.includes} onChange={(includes) => update({ includes })} />
+            <Field multiline label="Esclusioni" value={quote.excludes} onChange={(excludes) => update({ excludes })} />
+          </section>
+          <section className="myllo-editor-section myllo-private" aria-label="Note di lavoro" data-quote-section="note">
+            <p><IconLock size={17} stroke={1.8} aria-hidden="true" /> Visibili solo a te</p>
+            <Field multiline label="Note interne" value={quote.notes} placeholder="Supporto, tinta o campione" onChange={(notes) => update({ notes })} />
+          </section>
+          {issue && !issue.field && <p className="myllo-error" role="alert">{issue.message}</p>}
+          <button className="myllo-primary" type="submit">Apri anteprima</button>
+        </form>
+      </QuoteIssueContext.Provider>
     </Screen>
   );
 }

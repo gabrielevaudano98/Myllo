@@ -319,6 +319,15 @@
   resize: vertical;
 }
 
+.myllo-field-error {
+  color: var(--myllo-error);
+  overflow-wrap: anywhere;
+}
+
+.myllo-field :is(input, textarea)[aria-invalid="true"] {
+  border-color: var(--myllo-error);
+}
+
 .myllo-room {
   display: grid;
   gap: 12px;
