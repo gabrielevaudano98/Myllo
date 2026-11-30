@@ -1,10 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-async function drag(page: Page, locator: Locator, deltaX: number, deltaY: number, steps = 8) {
+async function drag(page: Page, locator: Locator, deltaX: number, deltaY: number, steps = 8, position?: { x: number; y: number }) {
   const box = await locator.boundingBox();
   if (!box) throw new Error("Drag target has no bounding box");
-  const startX = box.x + box.width / 2;
-  const startY = box.y + box.height / 2;
+  const startX = box.x + (position?.x ?? box.width / 2);
+  const startY = box.y + (position?.y ?? box.height / 2);
 
   await page.mouse.move(startX, startY);
   await page.mouse.down();
@@ -105,7 +105,10 @@ test("keyboard and its attached footer dismiss on the same transition", async ({
 
   await input.click();
   await expect(keyboard).toHaveAttribute("data-visible", "true");
-  await drag(page, footer, 0, 120, 5);
+  const openInset = await footer.evaluate((element) => getComputedStyle(element).getPropertyValue("--keyboard-height").trim());
+  await expect(footer).toHaveCSS("bottom", openInset);
+  // Start on the footer padding, outside the input that handles text selection.
+  await drag(page, footer, 0, 120, 5, { x: 8, y: 8 });
   await expect(keyboard).toHaveAttribute("data-visible", "false");
 
   await page.waitForTimeout(100);
@@ -122,8 +125,7 @@ test("keyboard and its attached footer dismiss on the same transition", async ({
   });
   expect(Math.abs(progress.footer - progress.keyboard)).toBeLessThan(0.18);
 
-  await page.waitForTimeout(300);
-  expect(await footer.evaluate((element) => getComputedStyle(element).bottom)).toBe("34px");
+  await expect(footer).toHaveCSS("bottom", "34px");
 });
 
 test("switching to Pixel keeps the composer above Android navigation", async ({ page }) => {
