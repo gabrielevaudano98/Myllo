@@ -21,6 +21,8 @@ export type Quote = {
   kind: QuoteKind;
   title: string;
   client: string;
+  clientId?: string;
+  site?: string;
   rooms: Room[];
   amount: string;
   includes: string;

@@ -61,6 +61,8 @@ function isDraft(value: unknown): value is Omit<Draft, "resumeAt"> & { resumeAt?
   return typeof id === "string" && !!quote && typeof quote === "object"
     && (quote.kind === "misura" || quote.kind === "corpo")
     && hasStrings(quote, ["title", "client", "amount", "includes", "excludes", "notes"])
+    && (quote.clientId === undefined || typeof quote.clientId === "string")
+    && (quote.site === undefined || typeof quote.site === "string")
     && Array.isArray(quote.rooms) && quote.rooms.every((room) => (
       room && typeof room === "object"
       && hasStrings(room, ["id", "name", "width", "length", "height", "openings", "rate"])

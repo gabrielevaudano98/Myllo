@@ -276,6 +276,50 @@
   gap: 13px;
 }
 
+.myllo-project-action {
+  justify-self: start;
+}
+
+.myllo-client-summary {
+  display: grid;
+  justify-items: end;
+  border-radius: 15px;
+  background: var(--myllo-stone);
+}
+
+.myllo-client-summary .myllo-draft small {
+  margin: 0 0 3px;
+}
+
+.myllo-client-summary .myllo-quiet-button {
+  margin-inline: 8px;
+}
+
+.myllo-compact-form {
+  display: grid;
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.myllo-client-quotes {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.myllo-client-quotes li {
+  display: grid;
+  gap: 3px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--myllo-rule);
+  overflow-wrap: anywhere;
+}
+
+.myllo-client-quotes small {
+  color: var(--myllo-muted);
+}
+
 .myllo-form {
   gap: 19px;
   margin-top: 20px;
