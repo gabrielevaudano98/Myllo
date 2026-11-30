@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Myllo è il preventivatore per imbianchini e decoratori. Calcola superfici e prezzi, prepara lavori a corpo e presenta un preventivo chiaro al cliente." />
+    <title>Myllo — Preventivi per imbianchini e decoratori</title>
+    <link rel="stylesheet" href="/src/presentation.css" />
+    <script type="module" src="/src/presentation.ts"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#contenuto">Salta al contenuto</a>
+    <header class="site-header wrap">
+      <a class="wordmark" href="/presentazione/">Myllo</a>
+      <nav aria-label="Navigazione principale">
+        <a href="#esempio">Esempio</a>
+        <a class="button button-outline" href="/">Apri Myllo</a>
+      </nav>
+    </header>
+    <main id="contenuto">
+      <section class="hero wrap" aria-labelledby="titolo">
+        <div class="hero-copy">
+          <h1 id="titolo">Preventivi per imbianchini e decoratori.</h1>
+          <p>Dalle misure prese in cantiere a un preventivo chiaro per il cliente, a misura o a corpo.</p>
+          <a class="button button-primary" href="/">Apri il preventivatore</a>
+        </div>
+        <figure class="material">
+          <img src="/assets/myllo-marmorino.webp" alt="Dettaglio della texture e delle spatolate di una finitura a marmorino" fetchpriority="high" />
+          <figcaption>Finitura a marmorino</figcaption>
+        </figure>
+      </section>
+      <section class="case-section" id="esempio" aria-labelledby="titolo-esempio">
+        <div class="case-layout wrap">
+          <div class="case-copy">
+            <h2 id="titolo-esempio">Un appartamento, due stanze.</h2>
+            <p>Pareti e soffitto del soggiorno, pareti della camera e protezione del pavimento. Nell’esempio puoi controllare cosa si sottrae per le aperture e come si arriva all’importo.</p>
+            <div class="case-actions">
+              <a class="button button-primary" href="/?esempio=interni">Prova il caso in Myllo</a>
+              <button class="button button-outline" id="scarica-esempio" type="button" hidden>Scarica il PDF di esempio</button>
+            </div>
+            <p class="download-status" id="esito-download" role="status"></p>
+          </div>
+          <article class="sample" id="scheda-esempio" aria-label="Preventivo di esempio" hidden>
+            <header class="sample-header">
+              <h3 id="nome-esempio"></h3>
+              <p>Dati dimostrativi</p>
+            </header>
+            <dl class="sample-lines" id="righe-esempio"></dl>
+            <div class="sample-total"><span>Totale</span><strong id="totale-esempio"></strong></div>
+            <details class="sample-detail">
+              <summary>Misure, inclusioni ed esclusioni</summary>
+              <div id="condizioni-esempio"></div>
+            </details>
+          </article>
+          <noscript><p>Apri Myllo per consultare misure e prezzi del preventivo di esempio.</p></noscript>
+        </div>
+      </section>
+    </main>
+    <footer class="site-footer wrap">
+      <a class="wordmark" href="/presentazione/">Myllo</a>
+      <a href="/">Apri il preventivatore</a>
+    </footer>
+  </body>
+</html>

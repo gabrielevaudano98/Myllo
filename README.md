@@ -17,6 +17,7 @@ npm run dev -- --host 127.0.0.1 --port 4175
 ```
 
 Il prototipo è disponibile su `http://127.0.0.1:4175/`. Preventivi e listino di prova sono salvati nel browser.
+La [home di presentazione](http://127.0.0.1:4175/presentazione/) mostra il caso di due stanze e permette di provarne la bozza e scaricare il PDF.
 
 ```sh
 npm run test:quote

@@ -16,6 +16,7 @@ import {
   type PriceImportField, type PriceImportMapping, type PriceSheet,
 } from "./price-import";
 import { formatMoney, hundredths } from "./pricing";
+import { revisedInterior } from "../fixtures/quote-cases";
 
 type QuoteState = {
   drafts: Draft[];
@@ -28,6 +29,7 @@ type QuoteState = {
   importPrices: typeof applyPriceImport;
   addClient: (name: string) => Promise<QuoteClient>;
   create: (kind: QuoteKind) => void;
+  createExample: () => void;
   open: (id: string) => void;
   rememberSection: (section: string) => void;
   update: (changes: Partial<Quote> | ((quote: Quote) => Partial<Quote>)) => void;
@@ -99,7 +101,8 @@ function DraftButton({ draft, ready }: { draft: Draft; ready?: boolean }) {
 
 function Start() {
   const flow = useFlow();
-  const { create, drafts } = useQuote();
+  const { create, createExample, drafts } = useQuote();
+  const showExample = new URLSearchParams(window.location.search).get("esempio") === "interni";
   const choices = [
     { kind: "misura", label: "A misura", description: "Calcola il prezzo dalle superfici", Icon: IconRulerMeasure },
     { kind: "corpo", label: "A corpo", description: "Imposta un prezzo per il lavoro", Icon: IconTag },
@@ -108,6 +111,11 @@ function Start() {
   return (
     <Screen id="start" className="myllo-start">
       <div className="myllo-cover"><h1>Nuovo preventivo</h1></div>
+      {showExample && (
+        <button className="myllo-secondary" type="button" onClick={() => { createExample(); flow.push(editorScreen); }}>
+          <IconFileText size={18} stroke={1.8} aria-hidden="true" /> Apri la bozza di esempio
+        </button>
+      )}
       <div className="myllo-choices">
         {choices.map(({ kind, label, description, Icon }) => (
           <button
@@ -1036,6 +1044,13 @@ export default function Prototype() {
     }
   }
 
+  function addDraft(quote: Quote) {
+    const draft = { id: crypto.randomUUID(), quote };
+    editedSection.current = undefined;
+    changeDrafts((current) => [draft, ...current]);
+    setActiveId(draft.id);
+  }
+
   const state: QuoteState = {
     drafts,
     clients,
@@ -1057,12 +1072,8 @@ export default function Prototype() {
       setClients(loadClients());
       return client;
     },
-    create: (kind) => {
-      const draft = { id: crypto.randomUUID(), quote: newQuote(kind) };
-      editedSection.current = undefined;
-      changeDrafts((current) => [draft, ...current]);
-      setActiveId(draft.id);
-    },
+    create: (kind) => addDraft(newQuote(kind)),
+    createExample: () => addDraft(structuredClone(revisedInterior.quote)),
     open: (id) => {
       editedSection.current = drafts.find((draft) => draft.id === id)?.resumeAt;
       setActiveId(id);

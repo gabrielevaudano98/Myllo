@@ -23,3 +23,17 @@ Il riferimento mobile dell’utente ha definito la palette minerale, il contrast
 - La verifica visiva è stata eseguita nella preview con telefoni simulati. Il PDF scaricabile usa la tipografia del documento esistente. La nuova coppia di font è visibile nella UI e nell’anteprima a schermo.
 
 final result: passed
+
+## Home, editor e caso dimostrativo
+
+La home di presentazione adotta la direzione editoriale chiara. La copertina dell’app usa il titolo sopra il marmorino in uno spazio compatto. Per la presentazione, l’impaginazione affiancata lascia il testo su una superficie uniforme e rende indipendenti ritaglio della fotografia, leggibilità e azione principale. Su mobile i due blocchi si impilano con l’azione prima della foto.
+
+| Regola condivisa | Applicazione |
+| --- | --- |
+| Tipografia | Newsreader per i titoli. Work Sans per testo, campi, pulsanti e importi. |
+| Colore | Avorio per il fondo, pietra per le superfici secondarie, grafite per il testo e il comando principale. I messaggi di errore usano un rosso leggibile sulle superfici chiare. |
+| Comandi | Altezza minima di 44 px per i bersagli principali. Il contorno del focus ha lo stesso colore e spessore nella home e nell’app. |
+| Dati | Il caso fittizio usa la stessa scheda con due stanze nella home, nell’editor e nel PDF dettagliato. I tre importi sono 742,50 €, 369,90 € e 22,50 €, per un totale di 1.134,90 €. |
+| Materiale | La fotografia illustrativa del marmorino è l’asset originale già usato nella copertina di Myllo. |
+
+Quantità, inclusioni ed esclusioni sono consultabili nella home. Il test del percorso mobile confronta il totale con quello del PDF effettivamente scaricato e con l’anteprima nell’app, e verifica la riservatezza delle note.
