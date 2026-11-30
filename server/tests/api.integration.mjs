@@ -83,12 +83,17 @@ test("signed accounts save isolated drafts using the same PostgreSQL connection"
       { error: "body_too_large" });
 
     const contactId = "10000000-0000-4000-8000-000000000001";
-    const writeA = { expectedVersion: 1, contactId, draft: { ...draftA, title: "Importo aggiornato", amount: "480,50" } };
+    const writeA = {
+      expectedVersion: 1, contactId, resumeAt: "importo",
+      draft: { ...draftA, title: "Importo aggiornato", client: "Cliente A", site: "Via del Colore", amount: "480,50" },
+    };
     const afterWrite = (await request(quote(a), alice, writeA)).quote;
     assert.equal(afterWrite.version, 2);
     assert.equal(afterWrite.draft.amount, "480,50");
     assert.equal(afterWrite.contactId, contactId);
     assert.equal(afterWrite.draft.clientId, contactId);
+    assert.equal(afterWrite.resumeAt, "importo");
+    assert.ok(!("resumeAt" in afterWrite.draft));
     assert.deepEqual(await request(quote(a), memberOfBoth, { expectedVersion: 1, draft: draftA }, 409),
       { error: "version_conflict" });
     assert.equal((await request(quote(b), memberOfBoth)).quote.draft.title, "Lavoro B");
@@ -97,6 +102,8 @@ test("signed accounts save isolated drafts using the same PostgreSQL connection"
     const start = await request(quotes(a), alice);
     assert.equal(start.quotes.length, 50);
     assert.equal(start.quotes[0].title, "Importo aggiornato");
+    assert.equal(start.quotes[0].client, "Cliente A");
+    assert.equal(start.quotes[0].site, "Via del Colore");
     assert.ok(!("draft" in start.quotes[0]));
     const rest = await request(`${quotes(a)}?after=${start.nextCursor}`, alice);
     assert.equal(rest.quotes.length, 2);

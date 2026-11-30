@@ -1,7 +1,7 @@
 import "@fontsource/work-sans/latin-400.css";
 import "@fontsource/work-sans/latin-600.css";
 import "@fontsource/newsreader/latin-500.css";
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
+import { createContext, lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
 import { IconArrowLeft, IconChevronRight, IconFileDownload, IconFileText, IconLock, IconPlus, IconRulerMeasure, IconTag, IconUpload, IconUser } from "@tabler/icons-react";
 import { FlowStack, KeyboardInput, KeyboardTextarea, MobileScroll, useFlow, useKeyboard, type FlowControls, type FlowScreen } from "./mobile";
 import {
@@ -17,22 +17,30 @@ import {
 } from "./price-import";
 import { formatMoney, hundredths } from "./pricing";
 import { revisedInterior } from "../fixtures/quote-cases";
+import { useWorkspaceDrafts, type ConnectedDrafts, type StorageStatus } from "./use-workspace-drafts";
 
 type QuoteState = {
   drafts: Draft[];
   clients: QuoteClient[];
   active: Quote;
   resumeAt?: string;
-  storageStatus: "saved" | "saving" | "unavailable";
+  storageStatus: StorageStatus;
   online: boolean;
   retryDraftSave: () => void;
+  connected?: ConnectedDrafts;
+  readOnly: boolean;
+  leaveWorkspace?: () => void;
+  loadMore?: () => void;
+  loadingMore: boolean;
+  listFailed: boolean;
+  copyConflict: () => Promise<void>;
   priceBook: PriceEntry[];
   savePrice: (entry: PriceEntry) => Promise<void>;
   importPrices: typeof applyPriceImport;
   addClient: (name: string) => Promise<QuoteClient>;
   create: (kind: QuoteKind) => void;
   createExample: () => void;
-  open: (id: string) => void;
+  open: (id: string) => Promise<boolean>;
   rememberSection: (section: string) => void;
   update: (changes: Partial<Quote> | ((quote: Quote) => Partial<Quote>)) => void;
 };
@@ -47,7 +55,22 @@ function useQuote() {
 }
 
 function Toolbar({ onBack }: { onBack?: () => void }) {
-  const { storageStatus, retryDraftSave } = useQuote();
+  const { storageStatus, retryDraftSave, copyConflict } = useQuote();
+  const [copying, setCopying] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+
+  async function copy() {
+    setCopying(true);
+    setCopyFailed(false);
+    try {
+      await copyConflict();
+    } catch {
+      setCopyFailed(true);
+    } finally {
+      setCopying(false);
+    }
+  }
+
   return (
     <div className="myllo-toolbar">
       {onBack && (
@@ -60,6 +83,12 @@ function Toolbar({ onBack }: { onBack?: () => void }) {
         <button className="myllo-storage-retry" type="button" onClick={retryDraftSave}>
           <span>Bozza non salvata</span>
           <strong>Riprova</strong>
+        </button>
+      )}
+      {storageStatus === "conflict" && (
+        <button className="myllo-storage-retry" type="button" disabled={copying} onClick={() => { void copy(); }}>
+          <span>{copyFailed ? "Copia non riuscita" : "Bozza aggiornata altrove"}</span>
+          <strong>{copying ? "Attendi…" : "Salva come copia"}</strong>
         </button>
       )}
     </div>
@@ -92,13 +121,29 @@ function draftContext(quote: Quote) {
 
 function DraftButton({ draft, ready }: { draft: Draft; ready?: boolean }) {
   const flow = useFlow();
-  const { open } = useQuote();
+  const { open, connected } = useQuote();
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState(false);
+
+  async function openDraft(button: HTMLButtonElement) {
+    setOpening(true);
+    setError(false);
+    try {
+      const screen = button.closest("main");
+      if (await open(draft.id) && screen?.isConnected && !screen.inert) flow.push(editorScreen);
+    } catch {
+      setError(true);
+    } finally {
+      setOpening(false);
+    }
+  }
+
   return (
-    <button className="myllo-draft" type="button" onClick={() => { open(draft.id); flow.push(editorScreen); }}>
+    <button className="myllo-draft" type="button" disabled={opening} onClick={(event) => { void openDraft(event.currentTarget); }}>
       <span className="myllo-icon-tile"><IconFileText size={21} stroke={1.65} aria-hidden="true" /></span>
       <span>
         <strong>{draftTitle(draft.quote)}</strong>
-        {ready === undefined ? <small>Riprendi bozza</small> : <>
+        {error ? <small role="alert">Apertura non riuscita. Riprova.</small> : opening ? <small>Apertura…</small> : ready === undefined ? <small>{connected ? draftContext(draft.quote) : "Riprendi bozza"}</small> : <>
           <small>{draftContext(draft.quote)}</small>
           <span className="myllo-draft-status">{ready ? "Pronta per l’anteprima" : "Da completare"}</span>
         </>}
@@ -110,8 +155,8 @@ function DraftButton({ draft, ready }: { draft: Draft; ready?: boolean }) {
 
 function Start() {
   const flow = useFlow();
-  const { create, createExample, drafts } = useQuote();
-  const showExample = new URLSearchParams(window.location.search).get("esempio") === "interni";
+  const { create, createExample, drafts, connected, readOnly, leaveWorkspace } = useQuote();
+  const showExample = !connected && new URLSearchParams(window.location.search).get("esempio") === "interni";
   const choices = [
     { kind: "misura", label: "A misura", description: "Superfici e prezzi unitari", Icon: IconRulerMeasure },
     { kind: "corpo", label: "A corpo", description: "Un importo per l’intervento", Icon: IconTag },
@@ -119,13 +164,18 @@ function Start() {
 
   return (
     <Screen id="start" className="myllo-start">
-      <div className="myllo-cover"><h1>Nuovo preventivo</h1></div>
+      {connected && <div className="myllo-drafts-heading">
+        <strong>{connected.workspace.name}</strong>
+        <button className="myllo-quiet-button" type="button" onClick={leaveWorkspace}>Cambia attività</button>
+      </div>}
+      <div className="myllo-cover"><h1>{readOnly ? "Preventivi" : "Nuovo preventivo"}</h1></div>
+      {readOnly && <p>Sola lettura</p>}
       {showExample && (
         <button className="myllo-secondary" type="button" onClick={() => { createExample(); flow.push(editorScreen); }}>
           <IconFileText size={18} stroke={1.8} aria-hidden="true" /> Apri la bozza di esempio
         </button>
       )}
-      <div className="myllo-choices">
+      {!readOnly && <div className="myllo-choices">
         {choices.map(({ kind, label, description, Icon }) => (
           <button
             key={kind}
@@ -138,15 +188,16 @@ function Start() {
             <IconChevronRight size={18} stroke={1.7} aria-hidden="true" />
           </button>
         ))}
-      </div>
+      </div>}
       <section className="myllo-recent" aria-label="Preventivi salvati">
         <div className="myllo-drafts-heading">
           <h2>Ultima bozza</h2>
           <button className="myllo-quiet-button" type="button" onClick={() => flow.push(homeScreen)}>Tutti i preventivi</button>
         </div>
         {drafts[0] && <DraftButton draft={drafts[0]} />}
+        {connected && !drafts.length && <p className="myllo-subtle">Nessuna bozza salvata.</p>}
       </section>
-      <PriceBookLink />
+      {!connected && <PriceBookLink />}
     </Screen>
   );
 }
@@ -163,14 +214,14 @@ const draftFilters = [
 
 function Home() {
   const flow = useFlow();
-  const { drafts } = useQuote();
+  const { drafts, connected, readOnly, loadMore, loadingMore, listFailed } = useQuote();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<typeof draftFilters[number]["value"]>("tutte");
   const terms = searchText(query).trim().split(/\s+/).filter(Boolean);
   const results = drafts.flatMap((draft) => {
     const haystack = searchText(`${draftTitle(draft.quote)} ${draft.quote.client} ${draft.quote.site ?? ""}`);
     if (!terms.every((term) => haystack.includes(term))) return [];
-    const ready = validateQuote(draft.quote) === null;
+    const ready = connected ? undefined : validateQuote(draft.quote) === null;
     return filter === "tutte" || ready === (filter === "pronte") ? [{ draft, ready }] : [];
   });
 
@@ -178,24 +229,28 @@ function Home() {
     <Screen id="home" className="myllo-inner myllo-drafts">
       <div className="myllo-drafts-heading">
         <h1>Preventivi</h1>
-        <button className="myllo-quiet-button" type="button" onClick={flow.pop}>
+        {!readOnly && <button className="myllo-quiet-button" type="button" onClick={flow.pop}>
           <IconPlus size={18} stroke={1.8} aria-hidden="true" /> Nuovo preventivo
-        </button>
+        </button>}
       </div>
       <Field label="Cerca preventivi" value={query} placeholder="Cliente, cantiere o lavoro" onChange={setQuery} />
-      <div className="myllo-formats myllo-draft-filters" role="group" aria-label="Stato del preventivo">
+      {!connected && <div className="myllo-formats myllo-draft-filters" role="group" aria-label="Stato del preventivo">
         {draftFilters.map(({ value, label }) => (
           <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>
         ))}
-      </div>
+      </div>}
       {results.length ? <ul className="myllo-draft-list" aria-label="Bozze recenti">
         {results.map(({ draft, ready }) => <li key={draft.id}><DraftButton draft={draft} ready={ready} /></li>)}
       </ul> : <div className="myllo-draft-empty">
-        <p role="status">{terms.length ? "Nessuna bozza corrisponde alla ricerca." : "Nessuna bozza con questo stato."}</p>
-        <button className="myllo-quiet-button" type="button" onClick={() => { setQuery(""); setFilter("tutte"); }}>
+        <p role="status">{terms.length ? (loadMore ? "Nessun risultato nelle bozze caricate." : "Nessuna bozza corrisponde alla ricerca.") : connected ? "Nessuna bozza salvata." : "Nessuna bozza con questo stato."}</p>
+        {(!connected || !!terms.length) && <button className="myllo-quiet-button" type="button" onClick={() => { setQuery(""); setFilter("tutte"); }}>
           {terms.length ? "Azzera ricerca e filtri" : "Mostra tutte le bozze"}
-        </button>
+        </button>}
       </div>}
+      {listFailed && <p className="myllo-error" role="alert">Impossibile caricare le altre bozze.</p>}
+      {loadMore && <button type="button" className="myllo-secondary" disabled={loadingMore} onClick={loadMore}>
+        {loadingMore ? "Caricamento…" : listFailed ? "Riprova" : "Carica altre bozze"}
+      </button>}
     </Screen>
   );
 }
@@ -451,7 +506,7 @@ function PriceBook({ onPick, unit }: { onPick?: (entry: PriceEntry) => void; uni
 
 function EditPrice({ entry, onAdd }: { entry?: PriceEntry; onAdd?: (entry: PriceEntry) => void }) {
   const flow = useFlow();
-  const { savePrice } = useQuote();
+  const { savePrice, connected } = useQuote();
   const [name, setName] = useState(entry?.name ?? "");
   const [category, setCategory] = useState<PriceCategory>(entry?.category ?? "Tinteggiatura");
   const [unit, setUnit] = useState<PriceUnit>(entry?.unit ?? "m²");
@@ -502,7 +557,7 @@ function EditPrice({ entry, onAdd }: { entry?: PriceEntry; onAdd?: (entry: Price
           </select>
         </label>
         <Field numeric label={unit === "corpo" ? "Importo a corpo (€)" : "Prezzo unitario (€)"} value={rate} placeholder="0,00" onChange={setRate} />
-        {onAdd && <label className="myllo-save-option">
+        {onAdd && !connected && <label className="myllo-save-option">
           <input type="checkbox" checked={saveForLater} onChange={(event) => setSaveForLater(event.target.checked)} />
           <span>Salva anche nel listino</span>
         </label>}
@@ -662,10 +717,11 @@ function PriceField({ label, actionLabel, value, unit, onChange, quoteField }: {
   label: string; actionLabel: string; value: string; unit: PriceUnit; onChange: (rate: string) => void; quoteField: string;
 }) {
   const flow = useFlow();
+  const { connected } = useQuote();
   return <div className="myllo-price-field">
     <Field numeric label={label} value={value} placeholder="0,00" onChange={onChange} quoteField={quoteField} />
-    <button className="myllo-quiet-button" type="button" aria-label={actionLabel}
-      onClick={() => flow.push(pickPriceScreen((entry) => onChange(entry.rate), unit))}>Dal listino</button>
+    {!connected && <button className="myllo-quiet-button" type="button" aria-label={actionLabel}
+      onClick={() => flow.push(pickPriceScreen((entry) => onChange(entry.rate), unit))}>Dal listino</button>}
   </div>;
 }
 
@@ -751,7 +807,7 @@ function WorkItemEditor({ item, onUpdate, onRemove }: {
 
 function WorkItems() {
   const flow = useFlow();
-  const { active, update } = useQuote();
+  const { active, update, connected } = useQuote();
 
   function add(entry: PriceEntry) {
     const item = workItemFromPrice(entry, crypto.randomUUID());
@@ -769,7 +825,7 @@ function WorkItems() {
         <button className="myllo-secondary" type="button" onClick={() => flow.push(editPriceScreen(undefined, add))}>
           <IconPlus size={18} stroke={1.8} aria-hidden="true" /> Crea una voce
         </button>
-        <button className="myllo-quiet-button" type="button" onClick={() => flow.push(pickPriceScreen(add))}>Aggiungi dal listino</button>
+        {!connected && <button className="myllo-quiet-button" type="button" onClick={() => flow.push(pickPriceScreen(add))}>Aggiungi dal listino</button>}
       </div>
     </section>
   );
@@ -803,19 +859,21 @@ function focusInEditor(field: HTMLElement) {
 }
 
 function DraftSaveStatus() {
-  const { storageStatus, online } = useQuote();
+  const { storageStatus, online, connected, readOnly } = useQuote();
   const message = {
-    saved: online ? "Bozza salvata su questo dispositivo" : "Bozza salvata su questo dispositivo. Sei offline.",
+    saved: connected ? (online ? "Bozza salvata nell’attività" : "Bozza salvata nell’attività. Sei offline.") :
+      (online ? "Bozza salvata su questo dispositivo" : "Bozza salvata su questo dispositivo. Sei offline."),
     saving: "Salvataggio della bozza in corso…",
     unavailable: "Il salvataggio non è riuscito. Le modifiche sono ancora in questa scheda. Riprova prima di chiuderla.",
+    conflict: "Una bozza è stata aggiornata altrove. Salva una copia per conservare le tue modifiche.",
   }[storageStatus];
 
-  return <p className="myllo-save-status" data-state={storageStatus} role="status">{message}</p>;
+  return <p className="myllo-save-status" data-state={storageStatus} role="status">{readOnly ? "Sola lettura" : message}</p>;
 }
 
 function Editor() {
   const flow = useFlow();
-  const { active, clients, resumeAt, rememberSection, update } = useQuote();
+  const { active, clients, resumeAt, rememberSection, update, connected, readOnly } = useQuote();
   const [initialSection] = useState(resumeAt);
   const form = useRef<HTMLFormElement>(null);
   const clientAction = useRef<HTMLButtonElement>(null);
@@ -877,61 +935,63 @@ function Editor() {
       <DraftSaveStatus />
       <QuoteIssueContext.Provider value={issue}>
         <form ref={form} className="myllo-form" onClickCapture={trackSection} onChangeCapture={trackSection} onSubmit={preview} noValidate>
-          <div className="myllo-project-fields" data-quote-section="dati">
-            <Field label="Nome del lavoro" value={quote.title} placeholder="Tinteggiatura appartamento" onChange={(title) => update({ title })} quoteField="title" />
-            {client ? (
-              <div className="myllo-client-summary">
-                <button ref={clientAction} className="myllo-draft" type="button" aria-label={`Scheda cliente: ${client.name}`} onClick={() => openClient(clientDetailsScreen(client))}>
-                  <span className="myllo-icon-tile"><IconUser size={21} stroke={1.65} aria-hidden="true" /></span>
-                  <span><small>Cliente</small><strong>{client.name}</strong></span>
-                  <IconChevronRight size={18} stroke={1.7} aria-hidden="true" />
-                </button>
-                <button className="myllo-quiet-button" type="button" onClick={() => openClient(clientPickerScreen)}>Cambia cliente</button>
-              </div>
-            ) : (
-              <>
-                <Field label="Cliente" value={quote.client} placeholder="Nome o ragione sociale" onChange={(client) => update({ client, clientId: undefined })} quoteField="client" />
-                <button ref={clientAction} className="myllo-quiet-button myllo-project-action" type="button" onClick={() => openClient(clientPickerScreen)}>Scegli o aggiungi cliente</button>
-              </>
-            )}
-            <Field label="Cantiere (facoltativo)" value={quote.site ?? ""} placeholder="Nome o indirizzo del cantiere" onChange={(site) => update({ site })} />
-            <button className="myllo-quiet-button myllo-project-action" type="button" onClick={goToNotes}>
-              <IconLock size={17} stroke={1.8} aria-hidden="true" /> Note di lavoro
-            </button>
-          </div>
-          {quote.kind === "misura" ? (
-            <>
-              {quote.rooms.map((room, index) => (
-                <RoomEditor
-                  key={room.id}
-                  room={room}
-                  index={index}
-                  onUpdate={(changes) => update((saved) => ({ rooms: saved.rooms.map((item) => item.id === room.id ? { ...item, ...changes } : item) }))}
-                  onRemove={quote.rooms.length > 1 ? () => update((saved) => ({ rooms: saved.rooms.filter((item) => item.id !== room.id) })) : undefined}
-                />
-              ))}
-              <button className="myllo-secondary" type="button" data-quote-section="aggiungi-ambiente" onClick={() => {
-                const id = crypto.randomUUID();
-                update((saved) => ({ rooms: [...saved.rooms, newRoom(saved.rooms.length + 1, id)] }));
-              }}>
-                <IconPlus size={19} stroke={1.8} aria-hidden="true" /> Aggiungi ambiente
+          <fieldset className="myllo-editor-content" disabled={readOnly}>
+            <div className="myllo-project-fields" data-quote-section="dati">
+              <Field label="Nome del lavoro" value={quote.title} placeholder="Tinteggiatura appartamento" onChange={(title) => update({ title })} quoteField="title" />
+              {client ? (
+                <div className="myllo-client-summary">
+                  <button ref={clientAction} className="myllo-draft" type="button" aria-label={`Scheda cliente: ${client.name}`} onClick={() => openClient(clientDetailsScreen(client))}>
+                    <span className="myllo-icon-tile"><IconUser size={21} stroke={1.65} aria-hidden="true" /></span>
+                    <span><small>Cliente</small><strong>{client.name}</strong></span>
+                    <IconChevronRight size={18} stroke={1.7} aria-hidden="true" />
+                  </button>
+                  <button className="myllo-quiet-button" type="button" onClick={() => openClient(clientPickerScreen)}>Cambia cliente</button>
+                </div>
+              ) : (
+                <>
+                  <Field label="Cliente" value={quote.client} placeholder="Nome o ragione sociale" onChange={(client) => update(connected ? { client } : { client, clientId: undefined })} quoteField="client" />
+                  {!connected && <button ref={clientAction} className="myllo-quiet-button myllo-project-action" type="button" onClick={() => openClient(clientPickerScreen)}>Scegli o aggiungi cliente</button>}
+                </>
+              )}
+              <Field label="Cantiere (facoltativo)" value={quote.site ?? ""} placeholder="Nome o indirizzo del cantiere" onChange={(site) => update({ site })} />
+              <button className="myllo-quiet-button myllo-project-action" type="button" onClick={goToNotes}>
+                <IconLock size={17} stroke={1.8} aria-hidden="true" /> Note di lavoro
               </button>
-            </>
-          ) : (
-            <div data-quote-section="importo">
-              <PriceField label="Importo a corpo (€)" actionLabel="Dal listino per il lavoro a corpo" value={quote.amount} unit="corpo" onChange={(amount) => update({ amount })} quoteField="amount" />
             </div>
-          )}
-          <WorkItems />
-          <section className="myllo-editor-section" aria-label="Descrizione per il cliente" data-quote-section="descrizione">
-            <h2>Descrizione per il cliente</h2>
-            <Field multiline label="Lavorazioni incluse" value={quote.includes} onChange={(includes) => update({ includes })} />
-            <Field multiline label="Esclusioni" value={quote.excludes} onChange={(excludes) => update({ excludes })} />
-          </section>
-          <section className="myllo-editor-section myllo-private" aria-label="Note di lavoro" data-quote-section="note">
-            <p><IconLock size={17} stroke={1.8} aria-hidden="true" /> Visibili solo a te</p>
-            <Field multiline label="Note interne" value={quote.notes} placeholder="Supporto, tinta o campione" onChange={(notes) => update({ notes })} />
-          </section>
+            {quote.kind === "misura" ? (
+              <>
+                {quote.rooms.map((room, index) => (
+                  <RoomEditor
+                    key={room.id}
+                    room={room}
+                    index={index}
+                    onUpdate={(changes) => update((saved) => ({ rooms: saved.rooms.map((item) => item.id === room.id ? { ...item, ...changes } : item) }))}
+                    onRemove={quote.rooms.length > 1 ? () => update((saved) => ({ rooms: saved.rooms.filter((item) => item.id !== room.id) })) : undefined}
+                  />
+                ))}
+                <button className="myllo-secondary" type="button" data-quote-section="aggiungi-ambiente" onClick={() => {
+                  const id = crypto.randomUUID();
+                  update((saved) => ({ rooms: [...saved.rooms, newRoom(saved.rooms.length + 1, id)] }));
+                }}>
+                  <IconPlus size={19} stroke={1.8} aria-hidden="true" /> Aggiungi ambiente
+                </button>
+              </>
+            ) : (
+              <div data-quote-section="importo">
+                <PriceField label="Importo a corpo (€)" actionLabel="Dal listino per il lavoro a corpo" value={quote.amount} unit="corpo" onChange={(amount) => update({ amount })} quoteField="amount" />
+              </div>
+            )}
+            <WorkItems />
+            <section className="myllo-editor-section" aria-label="Descrizione per il cliente" data-quote-section="descrizione">
+              <h2>Descrizione per il cliente</h2>
+              <Field multiline label="Lavorazioni incluse" value={quote.includes} onChange={(includes) => update({ includes })} />
+              <Field multiline label="Esclusioni" value={quote.excludes} onChange={(excludes) => update({ excludes })} />
+            </section>
+            <section className="myllo-editor-section myllo-private" aria-label="Note di lavoro" data-quote-section="note">
+              <p><IconLock size={17} stroke={1.8} aria-hidden="true" /> {connected ? "Interne all’attività" : "Visibili solo a te"}</p>
+              <Field multiline label="Note interne" value={quote.notes} placeholder="Supporto, tinta o campione" onChange={(notes) => update({ notes })} />
+            </section>
+          </fieldset>
           {issue && !issue.field && <p className="myllo-error" role="alert">{issue.message}</p>}
           <button className="myllo-primary" type="submit">Apri anteprima</button>
         </form>
@@ -1019,19 +1079,38 @@ function editPriceScreen(entry?: PriceEntry, onAdd?: (entry: PriceEntry) => void
   return { id: "edit-price", header: toolbar, headerHeight, render: () => <EditPrice entry={entry} onAdd={onAdd} /> };
 }
 
+const WorkspaceAccess = lazy(() => import("./WorkspaceAccess"));
+const emptyDraft = { id: "", quote: newQuote("corpo") };
+
 export default function Prototype() {
-  const [drafts, setDrafts] = useState(loadDrafts);
-  const [activeId, setActiveId] = useState(drafts[0].id);
-  const [storageStatus, setStorageStatus] = useState<QuoteState["storageStatus"]>("saved");
+  const authUrl = import.meta.env.VITE_NEON_AUTH_URL?.trim();
+  if (!authUrl) return <QuoteEditor />;
+  return <Suspense fallback={<p className="myllo-access-loading" role="status">Apertura di Myllo…</p>}>
+    <WorkspaceAccess authUrl={authUrl}>
+      {(connected, leave) => <QuoteEditor connected={connected} leave={leave} />}
+    </WorkspaceAccess>
+  </Suspense>;
+}
+
+function QuoteEditor({ connected, leave }: { connected?: ConnectedDrafts; leave?: () => void }) {
+  const cloud = useWorkspaceDrafts(connected);
+  const [localDrafts, setDrafts] = useState(() => connected ? [] : loadDrafts());
+  const drafts = connected ? cloud.drafts : localDrafts;
+  const [activeId, setActiveId] = useState(drafts[0]?.id ?? "");
+  const [localStorageStatus, setStorageStatus] = useState<StorageStatus>("saved");
+  const storageStatus = connected ? cloud.status : localStorageStatus;
+  const readOnly = connected?.workspace.role === "viewer";
   const [online, setOnline] = useState(() => navigator.onLine);
-  const [priceBook, setPriceBook] = useState(loadPriceBook);
-  const [clients, setClients] = useState(loadClients);
+  const [priceBook, setPriceBook] = useState(() => connected ? [] : loadPriceBook());
+  const [clients, setClients] = useState(() => connected ? [] : loadClients());
   const pendingChanges = useRef<DraftChange[]>([]);
   const saving = useRef(false);
   const editedSection = useRef<string>(undefined);
-  const active = drafts.find((draft) => draft.id === activeId) ?? drafts[0];
+  const opening = useRef(0);
+  const active = drafts.find((draft) => draft.id === activeId) ?? drafts[0] ?? emptyDraft;
 
   useEffect(() => {
+    if (connected) return;
     function syncDrafts(event: StorageEvent) {
       if (event.key === draftKey && !pendingChanges.current.length) setDrafts(loadDrafts());
       if (event.key === clientKey) setClients(loadClients());
@@ -1039,7 +1118,7 @@ export default function Prototype() {
     }
     window.addEventListener("storage", syncDrafts);
     return () => window.removeEventListener("storage", syncDrafts);
-  }, []);
+  }, [connected]);
 
   useEffect(() => {
     const updateConnection = () => setOnline(navigator.onLine);
@@ -1052,7 +1131,7 @@ export default function Prototype() {
   }, []);
 
   useEffect(() => {
-    if (storageStatus === "saved") return;
+    if (connected || storageStatus === "saved") return;
     function protectDraft(event: BeforeUnloadEvent) {
       if (!pendingChanges.current.length) return;
       event.preventDefault();
@@ -1060,7 +1139,7 @@ export default function Prototype() {
     }
     window.addEventListener("beforeunload", protectDraft);
     return () => window.removeEventListener("beforeunload", protectDraft);
-  }, [storageStatus]);
+  }, [connected, storageStatus]);
 
   function changeDrafts(change: DraftChange) {
     setDrafts(change);
@@ -1089,8 +1168,14 @@ export default function Prototype() {
   }
 
   function addDraft(quote: Quote) {
-    const draft = { id: crypto.randomUUID(), quote };
+    if (readOnly) return;
+    opening.current += 1;
     editedSection.current = undefined;
+    if (connected) {
+      setActiveId(cloud.create(quote));
+      return;
+    }
+    const draft = { id: crypto.randomUUID(), quote };
     changeDrafts((current) => [draft, ...current]);
     setActiveId(draft.id);
   }
@@ -1102,7 +1187,19 @@ export default function Prototype() {
     resumeAt: active.resumeAt,
     storageStatus,
     online,
-    retryDraftSave: () => { void flushDraftChanges(); },
+    connected,
+    readOnly,
+    leaveWorkspace: leave && (() => {
+      if (!cloud.hasPending() || window.confirm("Ci sono bozze con modifiche ancora da salvare. Vuoi uscire dall’attività?")) leave();
+    }),
+    loadMore: cloud.cursor ? () => { void cloud.loadMore(); } : undefined,
+    loadingMore: cloud.loadingMore,
+    listFailed: cloud.listFailed,
+    retryDraftSave: () => { void (connected ? cloud.flush() : flushDraftChanges()); },
+    copyConflict: async () => {
+      const copy = await cloud.copyConflict();
+      if (copy) setActiveId((id) => id === copy.original ? copy.id : id);
+    },
     priceBook,
     savePrice: async (entry) => {
       await savePriceEntry(entry);
@@ -1120,20 +1217,34 @@ export default function Prototype() {
     },
     create: (kind) => addDraft(newQuote(kind)),
     createExample: () => addDraft(structuredClone(revisedInterior.quote)),
-    open: (id) => {
+    open: async (id) => {
+      if (connected) {
+        const request = ++opening.current;
+        await cloud.open(id);
+        if (request !== opening.current) return false;
+        editedSection.current = cloud.resumeAt(id);
+        setActiveId(id);
+        return true;
+      }
       editedSection.current = drafts.find((draft) => draft.id === id)?.resumeAt;
       setActiveId(id);
       changeDrafts((current) => {
         const draft = current.find((item) => item.id === id);
         return draft ? [draft, ...current.filter((item) => item.id !== id)] : current;
       });
+      return true;
     },
     rememberSection: (section) => { editedSection.current = section; },
     update: (changes) => {
       const resumeAt = editedSection.current;
+      const edit = typeof changes === "function" ? changes : () => changes;
+      if (connected) {
+        cloud.update(active.id, edit, resumeAt);
+        return;
+      }
       changeDrafts((current) => {
         const previous = current.find((draft) => draft.id === active.id) ?? active;
-        const patch = typeof changes === "function" ? changes(previous.quote) : changes;
+        const patch = edit(previous.quote);
         return [
           { ...previous, resumeAt: resumeAt ?? previous.resumeAt, quote: { ...previous.quote, ...patch } },
           ...current.filter((draft) => draft.id !== active.id),

@@ -4,7 +4,7 @@ import { HttpError } from "./http-error.mjs";
 const quoteColumns = `
   id, draft_version AS version, title, kind, contact_id AS "contactId",
   site_id AS "siteId", deal_id AS "dealId", created_at AS "createdAt"`;
-const draftColumns = `${quoteColumns}, draft_payload AS draft`;
+const draftColumns = `${quoteColumns}, draft_payload - 'resumeAt' AS draft, draft_payload ->> 'resumeAt' AS "resumeAt"`;
 const pageSize = 50;
 
 export function isUuid(value) {
@@ -14,7 +14,9 @@ export function isUuid(value) {
 export async function listQuotes(db, workspace, after) {
   if (after !== null && !isUuid(after)) throw new HttpError(400, "invalid_cursor");
   const { rows } = await db.query(`
-    SELECT ${quoteColumns} FROM myllo.quotes
+    SELECT ${quoteColumns}, coalesce(draft_payload ->> 'client', '') AS client,
+           coalesce(draft_payload ->> 'site', '') AS site
+    FROM myllo.quotes
     WHERE workspace_id = $1
       AND ($2::uuid IS NULL OR (created_at, id) < (
         SELECT created_at, id FROM myllo.quotes WHERE workspace_id = $1 AND id = $2
@@ -36,9 +38,9 @@ export async function getQuote(db, workspace, id) {
 }
 
 export async function saveQuote(db, workspace, id, body) {
-  const { expectedVersion, draft, contactId = null, siteId = null, dealId = null } = body ?? {};
+  const { expectedVersion, draft, resumeAt = null, contactId = null, siteId = null, dealId = null } = body ?? {};
   if (!Number.isInteger(expectedVersion) || expectedVersion < 0 || expectedVersion >= 2_147_483_647
-      || !isQuoteDraft(draft)) {
+      || !isQuoteDraft(draft) || (resumeAt !== null && (typeof resumeAt !== "string" || resumeAt.length > 120))) {
     throw new HttpError(400, "invalid_draft");
   }
   if ([contactId, siteId, dealId].some((value) => value !== null && !isUuid(value))
@@ -47,7 +49,7 @@ export async function saveQuote(db, workspace, id, body) {
   }
 
   // Keep the existing editor shape and align its selected client with the foreign key.
-  const payload = JSON.stringify({ ...draft, clientId: contactId?.toLowerCase() });
+  const payload = JSON.stringify({ ...draft, clientId: contactId?.toLowerCase(), resumeAt: resumeAt ?? undefined });
   const fields = [contactId, siteId, dealId, draft.title, draft.kind, payload];
   let result;
   try {
