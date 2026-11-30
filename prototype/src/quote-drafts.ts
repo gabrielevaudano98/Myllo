@@ -55,11 +55,10 @@ function hasStrings(value: object, keys: string[]) {
   return keys.every((key) => typeof (value as Record<string, unknown>)[key] === "string");
 }
 
-function isDraft(value: unknown): value is Omit<Draft, "resumeAt"> & { resumeAt?: unknown } {
+export function isQuoteDraft(value: unknown): value is Quote {
   if (!value || typeof value !== "object") return false;
-  const { id, quote } = value as Partial<Draft>;
-  return typeof id === "string" && !!quote && typeof quote === "object"
-    && (quote.kind === "misura" || quote.kind === "corpo")
+  const quote = value as Partial<Quote>;
+  return (quote.kind === "misura" || quote.kind === "corpo")
     && hasStrings(quote, ["title", "client", "amount", "includes", "excludes", "notes"])
     && (quote.clientId === undefined || typeof quote.clientId === "string")
     && (quote.site === undefined || typeof quote.site === "string")
@@ -72,6 +71,12 @@ function isDraft(value: unknown): value is Omit<Draft, "resumeAt"> & { resumeAt?
         item && typeof item === "object" && hasStrings(item, ["id", "name", "unit", "rate", "quantity"])
       ))
     ));
+}
+
+function isDraft(value: unknown): value is Omit<Draft, "resumeAt"> & { resumeAt?: unknown } {
+  if (!value || typeof value !== "object") return false;
+  const { id, quote } = value as Partial<Draft>;
+  return typeof id === "string" && isQuoteDraft(quote);
 }
 
 function sampleDrafts(): Draft[] {
