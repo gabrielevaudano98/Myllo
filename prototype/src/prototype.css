@@ -197,8 +197,62 @@
 }
 
 .myllo-recent {
-  padding-top: 8px;
   border-top: 1px solid var(--myllo-rule);
+}
+
+.myllo-drafts {
+  display: grid;
+  gap: 15px;
+}
+
+.myllo-drafts-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.myllo-recent .myllo-drafts-heading h2 {
+  font-size: 22px;
+}
+
+.myllo-drafts .myllo-draft-filters {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+}
+
+.myllo-drafts .myllo-draft-filters button {
+  padding-inline: 4px;
+  font-size: 13px;
+}
+
+.myllo-draft-list {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--myllo-rule);
+  list-style: none;
+}
+
+.myllo-draft-list li {
+  border-bottom: 1px solid var(--myllo-rule);
+}
+
+.myllo-draft-status {
+  display: block;
+  margin-top: 6px;
+  color: var(--myllo-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.myllo-draft-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 24px 12px;
+  border-radius: 12px;
+  background: var(--myllo-stone);
+  text-align: center;
 }
 
 .myllo-inner > h1 {

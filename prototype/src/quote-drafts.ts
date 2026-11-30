@@ -1,6 +1,6 @@
 import type { Quote, QuoteKind, Room } from "./quote";
 
-export type Draft = { id: string; quote: Quote };
+export type Draft = { id: string; quote: Quote; resumeAt?: string };
 export type DraftChange = (drafts: Draft[]) => Draft[];
 
 export const draftKey = "myllo-prototype-draft-v1";
@@ -55,7 +55,7 @@ function hasStrings(value: object, keys: string[]) {
   return keys.every((key) => typeof (value as Record<string, unknown>)[key] === "string");
 }
 
-function isDraft(value: unknown): value is Draft {
+function isDraft(value: unknown): value is Omit<Draft, "resumeAt"> & { resumeAt?: unknown } {
   if (!value || typeof value !== "object") return false;
   const { id, quote } = value as Partial<Draft>;
   return typeof id === "string" && !!quote && typeof quote === "object"
@@ -78,7 +78,11 @@ export function loadDrafts(): Draft[] {
     if (saved) {
       const value: unknown = JSON.parse(saved);
       const drafts = Array.isArray(value) ? value.filter(isDraft) : [];
-      if (drafts.length) return drafts;
+      if (drafts.length) return drafts.map(({ id, quote, resumeAt }) => ({
+        id,
+        quote,
+        resumeAt: typeof resumeAt === "string" ? resumeAt : undefined,
+      }));
     }
   } catch {
     // The sample remains available when local storage cannot be opened.
