@@ -7,7 +7,7 @@ Neon Auth genera i link di conferma e recupero e ne controlla scadenza e validit
 1. In Brevo configura un mittente per Myllo su un dominio autenticato e genera una chiave SMTP dedicata al collaudo.
 2. Nelle impostazioni Neon Auth del branch `collaudo-editor`, configura il provider SMTP standard con `smtp-relay.brevo.com`, porta `465`, login SMTP, chiave SMTP e mittente autorizzato. Il relay usa TLS implicito sulla porta 465. Conserva la chiave nelle impostazioni del provider.
 3. Abilita la conferma tramite link alla registrazione e richiedi l’email confermata all’accesso. Abilita la revoca delle sessioni dopo il reset della password. Aggiungi l’origine del frontend di collaudo ai domini attendibili di Neon Auth.
-4. Imposta `VITE_MYLLO_ACCOUNT_EMAILS=true` nella build del client e `MYLLO_REQUIRE_VERIFIED_EMAIL=true` sul server collegato allo stesso branch. Gli account attivi senza email verificata dovranno completare la conferma. La conferma abilita l’accesso. La creazione autonoma della prima attività è tracciata nell’[issue #5](https://github.com/gabrielevaudano98/Myllo/issues/5).
+4. Imposta `VITE_MYLLO_ACCOUNT_EMAILS=true` nella build del client e `MYLLO_REQUIRE_VERIFIED_EMAIL=true` sul server collegato allo stesso branch. Gli account attivi senza email verificata dovranno completare la conferma. Un account confermato senza attività può crearne una, aprire il preventivatore e aggiungere i dati aziendali in seguito. [Issue #5](https://github.com/gabrielevaudano98/Myllo/issues/5)
 
 [Impostazioni email Neon Auth](https://neon.com/docs/auth/guides/customize-emails) · [Configurazione SMTP Brevo](https://help.brevo.com/hc/en-us/articles/7924908994450-Send-transactional-emails-using-Brevo-SMTP)
 

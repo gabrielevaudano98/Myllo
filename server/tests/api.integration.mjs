@@ -14,9 +14,9 @@ const b = "bbbbbbbb-0000-4000-8000-000000000002";
 const quoteId = "40000000-0000-4000-8000-000000000001";
 const issuer = "https://auth.example.test";
 
-test("signed accounts save isolated drafts, contacts, prices and photos", async () => {
+test("signed accounts create isolated activities and save drafts, contacts, prices and photos", async () => {
   assert.ok(process.env.MYLLO_TEST_DATABASE_URL, "MYLLO_TEST_DATABASE_URL must point to the test-only role");
-  const pool = new Pool({ connectionString: process.env.MYLLO_TEST_DATABASE_URL, max: 1 });
+  const pool = new Pool({ connectionString: process.env.MYLLO_TEST_DATABASE_URL, max: 2 });
   const admin = new Pool();
   const failures = [];
   const photos = await s3Fixture();
@@ -28,7 +28,7 @@ test("signed accounts save isolated drafts, contacts, prices and photos", async 
     logError: (...args) => failures.push(args),
     attachmentStore: photos.storage,
   });
-  const token = (user) => new SignJWT({})
+  const signToken = (user, emailVerified = true) => new SignJWT({ emailVerified })
     .setProtectedHeader({ alg: "EdDSA", kid: "api-key" })
     .setIssuer(issuer).setAudience(issuer).setSubject(user).setIssuedAt().setExpirationTime("15m")
     .sign(privateKey);
@@ -39,7 +39,7 @@ test("signed accounts save isolated drafts, contacts, prices and photos", async 
     api.listen(0, "127.0.0.1");
     await once(api, "listening");
     const baseUrl = `http://127.0.0.1:${api.address().port}`;
-    const [alice, bob, viewer, memberOfBoth] = await Promise.all(["actor-a", "actor-b", "viewer-a", "actor-both"].map(token));
+    const [alice, bob, viewer, memberOfBoth] = await Promise.all(["actor-a", "actor-b", "viewer-a", "actor-both"].map((user) => signToken(user)));
     const quotes = (workspace) => `/api/workspaces/${workspace}/quotes`;
     const quote = (workspace) => `${quotes(workspace)}/${quoteId}`;
 
@@ -64,6 +64,52 @@ test("signed accounts save isolated drafts, contacts, prices and photos", async 
     assert.deepEqual((await request("/api/workspaces", bob)).workspaces.map(({ id }) => id), [b]);
     assert.deepEqual((await request("/api/workspaces", memberOfBoth)).workspaces.map(({ id }) => id), [a, b]);
     assert.deepEqual(await request(quotes(b), alice, undefined, 404), { error: "not_found" });
+
+    const activities = "/api/workspaces";
+    const profilePath = (workspace) => `${activities}/${workspace}/profile`;
+    const firstOwner = await signToken("first-owner");
+    const otherOwner = await signToken("other-new-owner");
+    const unverified = await signToken("unverified-new-owner", false);
+    const create = { name: " Bottega Finiture " };
+    assert.deepEqual(await request(activities, firstOwner), { workspaces: [] });
+    assert.deepEqual(await request(activities, null, create, 401, "POST"), { error: "unauthorized" });
+    assert.deepEqual(await request(activities, unverified, create, 403, "POST"), { error: "email_unverified" });
+    assert.deepEqual(await request(activities, firstOwner, { name: "   " }, 400, "POST"), { error: "invalid_business_profile" });
+    assert.deepEqual(await request(activities, viewer, create, 409, "POST"), { error: "workspace_exists" });
+    const requestActivity = (actor) => fetch(baseUrl + activities, {
+      method: "POST", headers: { Authorization: `Bearer ${actor}`, "Content-Type": "application/json" }, body: JSON.stringify(create),
+    });
+    const results = await Promise.all([requestActivity(firstOwner), requestActivity(firstOwner)]);
+    assert.deepEqual(results.map(({ status }) => status).sort(), [201, 409]);
+    const [{ workspace }, collision] = await Promise.all(results.sort((left, right) => left.status - right.status).map((response) => response.json()));
+    assert.deepEqual(collision, { error: "workspace_exists" });
+    assert.equal(workspace.name, "Bottega Finiture");
+    assert.equal(workspace.role, "owner");
+    const { workspace: other } = await request(activities, otherOwner, create, 201, "POST");
+    assert.notEqual(other.id, workspace.id);
+    assert.deepEqual((await request(activities, firstOwner)).workspaces, [workspace]);
+    assert.deepEqual((await request(activities, otherOwner)).workspaces, [other]);
+    assert.deepEqual(await request(quotes(workspace.id), firstOwner), { quotes: [], nextCursor: null });
+    assert.deepEqual(await request(profilePath(workspace.id), otherOwner, undefined, 404), { error: "not_found" });
+    const { profile: initialProfile } = await request(profilePath(workspace.id), firstOwner);
+    assert.deepEqual(initialProfile, { id: workspace.id, name: workspace.name, email: "", phone: "", address: "", taxNumber: "", version: 1 });
+    const business = {
+      name: "Finiture e decorazioni", email: "studio@example.test", phone: "+39 000 000",
+      address: "Via della Prova 5", taxNumber: "12345678901", expectedVersion: 1,
+    };
+    assert.deepEqual(await request(profilePath(workspace.id), otherOwner, business, 404), { error: "not_found" });
+    assert.deepEqual(await request(profilePath(a), memberOfBoth, business, 403), { error: "owner_required" });
+    assert.deepEqual(await request(profilePath(a), viewer, business, 403), { error: "owner_required" });
+    assert.equal((await request(profilePath(a), viewer)).profile.name, "Attività A");
+    const { profile: changedProfile } = await request(profilePath(workspace.id), firstOwner, business);
+    const { expectedVersion: _expectedVersion, ...savedFields } = business;
+    assert.deepEqual(changedProfile, { id: workspace.id, ...savedFields, version: 2 });
+    assert.deepEqual(await request(profilePath(workspace.id), firstOwner, business), { profile: changedProfile });
+    assert.deepEqual(await request(profilePath(workspace.id), firstOwner, { ...business, name: "Modifica superata" }, 409), { error: "profile_conflict" });
+    assert.deepEqual(await request(profilePath(workspace.id), firstOwner, { ...business, email: "senza-at", expectedVersion: 2 }, 400),
+      { error: "invalid_business_profile" });
+    assert.equal((await request(activities, firstOwner)).workspaces[0].name, business.name);
+    assert.equal((await request(profilePath(other.id), otherOwner)).profile.name, create.name.trim());
 
     const draftA = { ...newQuote("corpo"), title: "Prima bozza", notes: "Nota riservata A" };
     const draftB = { ...newQuote("misura"), title: "Lavoro B" };

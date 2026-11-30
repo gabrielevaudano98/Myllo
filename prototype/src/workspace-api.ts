@@ -3,6 +3,7 @@ import type { QuoteClient } from "./quote-clients";
 import type { PriceEntry } from "./price-book";
 
 export type Workspace = { id: string; name: string; role: "owner" | "editor" | "viewer" };
+export type BusinessProfile = { id: string; name: string; email: string; phone: string; address: string; taxNumber: string; version: number };
 type QuoteSummary = { id: string; title: string; kind: QuoteKind; client: string; site: string; contactId: string | null };
 type QuoteLinks = { contactId: string | null; siteId: string | null; dealId: string | null };
 export type WorkspaceQuote = QuoteLinks & { id: string; version: number; draft: Quote; resumeAt: string | null };
@@ -56,6 +57,17 @@ export function workspaceApi(getToken: () => Promise<string>) {
   return {
     async workspaces(signal: AbortSignal) {
       return (await request<{ workspaces: Workspace[] }>("/api/workspaces", { signal })).workspaces;
+    },
+    async createWorkspace(name: string, signal: AbortSignal) {
+      return (await request<{ workspace: Workspace }>("/api/workspaces", catalogWrite("POST", { name }, signal))).workspace;
+    },
+    async businessProfile(workspace: string, signal: AbortSignal) {
+      return (await request<{ profile: BusinessProfile }>(workspacePath(workspace) + "/profile", { signal })).profile;
+    },
+    async updateBusinessProfile(workspace: string, profile: BusinessProfile, signal: AbortSignal) {
+      const { name, email, phone, address, taxNumber, version } = profile;
+      return (await request<{ profile: BusinessProfile }>(workspacePath(workspace) + "/profile",
+        catalogWrite("PUT", { name, email, phone, address, taxNumber, expectedVersion: version }, signal))).profile;
     },
     page(workspace: string, after: string | null, signal: AbortSignal, contactId?: string) {
       const query = new URLSearchParams();

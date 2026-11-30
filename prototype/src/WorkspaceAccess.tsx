@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import AccountAccess, { AccessPanel, accountReturnLink, createMylloAuth, removeAccountLinkFromAddress, type Account } from "./AccountAccess";
+import { FirstWorkspace, WorkspaceProfile } from "./WorkspaceSetup";
 import type { ConnectedDrafts } from "./use-workspace-drafts";
 import { ApiError, workspaceApi, type QuotePage, type Workspace, type WorkspaceApi } from "./workspace-api";
 
@@ -51,6 +52,7 @@ export default function WorkspaceAccess({ authUrl, children }: { authUrl: string
   const [unverifiedEmail, setUnverifiedEmail] = useState<string>();
   const [workspaces, setWorkspaces] = useState<Workspace[]>();
   const [selected, setSelected] = useState<Workspace>();
+  const [editing, setEditing] = useState<Workspace>();
   const [sessionFailed, setSessionFailed] = useState(false);
   const [listFailed, setListFailed] = useState(false);
   const [sessionAttempt, setSessionAttempt] = useState(0);
@@ -58,6 +60,10 @@ export default function WorkspaceAccess({ authUrl, children }: { authUrl: string
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const actor = account?.id;
+  const editingId = editing?.id;
+  const renameActivity = useCallback((name: string) => {
+    setWorkspaces((items) => items?.map((item) => item.id === editingId ? { ...item, name } : item));
+  }, [editingId]);
   const api = useMemo(() => actor ? workspaceApi(async () => {
     const result = await auth.getSession();
     const token = result.data?.session?.token;
@@ -105,6 +111,7 @@ export default function WorkspaceAccess({ authUrl, children }: { authUrl: string
       const result = await auth.signOut();
       if (result.error) throw result.error;
       setSelected(undefined);
+      setEditing(undefined);
       setWorkspaces(undefined);
       setListFailed(false);
       setReturnLink(undefined);
@@ -117,6 +124,12 @@ export default function WorkspaceAccess({ authUrl, children }: { authUrl: string
     }
   }
 
+  function reloadActivities() {
+    setListFailed(false);
+    setWorkspaces(undefined);
+    setListAttempt((value) => value + 1);
+  }
+
   if (account === undefined) return <AccessPanel title="Accedi a Myllo">
     {sessionFailed ? <>
       <p className="myllo-error" role="alert">Impossibile verificare la sessione.</p>
@@ -125,16 +138,26 @@ export default function WorkspaceAccess({ authUrl, children }: { authUrl: string
   </AccessPanel>;
 
   if (account && api && selected) return <WorkspaceEntry key={selected.id} api={api} workspace={selected} leave={() => setSelected(undefined)}>{children}</WorkspaceEntry>;
+  if (account && api && editing) return <WorkspaceProfile key={editing.id} api={api} workspace={editing}
+    renamed={renameActivity} close={() => setEditing(undefined)} />;
 
   if (account) return <AccessPanel title="Le tue attività">
     <p className="myllo-subtle">{account.email}</p>
-    {workspaces?.map((workspace) => <button key={workspace.id} className="myllo-secondary" type="button" disabled={pending} onClick={() => setSelected(workspace)}>
-      {workspace.name}{workspace.role === "viewer" && " · Sola lettura"}
-    </button>)}
+    {workspaces?.map((workspace) => <div key={workspace.id} className="myllo-activity-choice">
+      <button className="myllo-secondary" type="button" disabled={pending} onClick={() => setSelected(workspace)}>
+        {workspace.name}{workspace.role === "viewer" && " · Sola lettura"}
+      </button>
+      <button className="myllo-quiet-button" type="button" aria-label={`Dati attività ${workspace.name}`}
+        disabled={pending} onClick={() => setEditing(workspace)}>Dati attività</button>
+    </div>)}
     {listFailed ? <>
       <p className="myllo-error" role="alert">Impossibile caricare le attività.</p>
-      <button className="myllo-secondary" type="button" disabled={pending} onClick={() => { setListFailed(false); setListAttempt((value) => value + 1); }}>Riprova</button>
-    </> : !workspaces ? <p role="status">Caricamento delle attività…</p> : workspaces.length === 0 && <p>Il tuo account non è ancora associato a un’attività.</p>}
+      <button className="myllo-secondary" type="button" disabled={pending} onClick={reloadActivities}>Riprova</button>
+    </> : !workspaces ? <p role="status">Caricamento delle attività…</p> : workspaces.length === 0 && api && (
+      account.emailVerified === true
+        ? <FirstWorkspace api={api} refresh={reloadActivities} created={(workspace) => { setWorkspaces([workspace]); setSelected(workspace); }} />
+        : <p>Conferma l’email per creare la tua prima attività.</p>
+    )}
     <button className="myllo-quiet-button" type="button" disabled={pending} onClick={() => { void signOut(); }}>Esci</button>
     {message && <p className="myllo-error" role="alert">{message}</p>}
   </AccessPanel>;
