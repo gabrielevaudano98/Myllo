@@ -1,0 +1,19 @@
+:root {
+  --myllo-sans: "Work Sans", system-ui, sans-serif;
+  --myllo-serif: "Newsreader", Georgia, serif;
+  --myllo-paper: #f7f7f3;
+  --myllo-white: #fff;
+  --myllo-ink: #201f1b;
+  --myllo-muted: #57564f;
+  --myllo-rule: #d9d8d1;
+  --myllo-control-border: #858278;
+  --myllo-stone: #eeede7;
+  --myllo-hover: #e5e3da;
+  --myllo-dark: #302c27;
+  --myllo-photo-shade: #201c187a;
+  --myllo-photo-edge: #201c1800;
+  --myllo-error: #902530;
+  --myllo-min-target: 44px;
+  --myllo-button-radius: 8px;
+  --myllo-focus-ring: 2px solid var(--myllo-ink);
+}
