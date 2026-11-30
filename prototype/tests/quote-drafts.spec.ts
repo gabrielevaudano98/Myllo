@@ -68,7 +68,7 @@ test("mantiene le modifiche aperte dopo un errore e le salva al nuovo tentativo"
   await page.evaluate(() => window.dispatchEvent(new Event("test:storage-available")));
   await retry.click();
   await expect(retry).toHaveCount(0);
-  expect(await page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true })))).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true })))).toBe(true);
   await page.reload();
   await page.getByRole("button", { name: /Ripresa laboratorio.*Riprendi bozza/ }).click();
   await expect(title).toHaveValue("Ripresa laboratorio");
