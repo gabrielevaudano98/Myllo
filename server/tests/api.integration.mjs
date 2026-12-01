@@ -291,6 +291,10 @@ test("signed accounts manage isolated activities, drafts, contacts, prices, phot
     const logoPath = `${profilePath(a)}/logo`;
     const logoContent = `${logoPath}/content`;
     const empty = { version: 0, present: false, cleanupPending: false, available: true };
+    const animatedPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAACGFjVEwAAAABAAAAALQt6aAAAAAaZmNUTAAAAAAAAAABAAAAAQAAAAAAAAAAAAAAAAAAaoictgAAAA1JREFUCJljYGD4/x8AAwIB/8QgADoAAAAASUVORK5CYII=",
+      "base64",
+    );
     const sample = sharp({ create: { width: 1, height: 1, channels: 3, background: "red" } });
     const [logoPng, logoJpeg, logoWebp, oversizedDimensions] = await Promise.all([
       sample.clone().png().toBuffer(), sample.clone().jpeg().toBuffer(), sample.clone().webp().toBuffer(),
@@ -327,6 +331,7 @@ test("signed accounts manage isolated activities, drafts, contacts, prices, phot
     assert.deepEqual(await changeLogo(alice, -1, raster, 400), { error: "invalid_logo_version" });
     assert.deepEqual(await changeLogo(alice, 0, Buffer.from("<svg/>"), 415), { error: "unsupported_logo" });
     assert.deepEqual(await changeLogo(alice, 0, logoPng.subarray(0, 24), 415), { error: "invalid_logo_image" });
+    assert.deepEqual(await changeLogo(alice, 0, animatedPng, 415), { error: "invalid_logo_image" });
     assert.deepEqual(await changeLogo(alice, 0, oversizedDimensions, 415), { error: "invalid_logo_image" });
     assert.deepEqual(await changeLogo(alice, 0, Buffer.alloc(1048577), 413), { error: "body_too_large" });
     assert.deepEqual(await changeLogo(alice, 0, atLimit), { logo: { ...empty, version: 1, present: true } });

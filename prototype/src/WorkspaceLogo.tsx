@@ -73,7 +73,7 @@ export function WorkspaceLogo({ api, workspace, editable }: { api: WorkspaceApi;
         setError("Il logo è cambiato altrove. Controlla la scheda prima di riprovare.");
         reload();
       } else if (problem instanceof ApiError && problem.code === "invalid_logo_image") {
-        setError("Scegli un’immagine statica leggibile. Prova con un file di 2.048 × 2.048 px o meno.");
+        setError("Scegli un’immagine statica e leggibile. Se è molto grande, prova a ridurla.");
       } else if (problem instanceof ApiError && problem.status === 415) {
         setError("Scegli un’immagine PNG, JPG o WebP.");
       } else if (file) {
