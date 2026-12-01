@@ -1,19 +1,17 @@
-import { createHash } from "node:crypto";
 import { maxPhotoBytes, maxQuotePhotos } from "../../prototype/src/attachment-limits.ts";
 import { asActor, requireWorkspace } from "./database.mjs";
 import { HttpError } from "./http-error.mjs";
+import { checksum, rasterMediaType } from "./images.mjs";
 import { readBody } from "./request-body.mjs";
 
 const columns = `id, file_name AS "fileName", media_type AS "mediaType",
   byte_size AS "byteSize", upload_state AS state, content_sha256, storage_key`;
-const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const heicBrands = new Set(["heic", "heix", "hevc", "hevx", "heis", "hevm"]);
 const extensions = { "image/jpeg": ["jpg", "jpeg"], "image/png": ["png"], "image/webp": ["webp"], "image/heic": ["heic", "heif"] };
 
 function mediaType(bytes) {
-  if (bytes.length >= 24 && bytes.subarray(0, 8).equals(png) && bytes.toString("ascii", 12, 16) === "IHDR") return "image/png";
-  if (bytes.length >= 4 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return "image/jpeg";
-  if (bytes.length >= 16 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") return "image/webp";
+  const raster = rasterMediaType(bytes);
+  if (raster) return raster;
   if (bytes.length >= 16 && bytes.toString("ascii", 4, 8) === "ftyp") {
     const boxSize = Math.min(bytes.readUInt32BE(0), bytes.length, 256);
     if (boxSize >= 16 && heicBrands.has(bytes.toString("ascii", 8, 12))) return "image/heic";
@@ -33,10 +31,6 @@ function originalName(header) {
   } catch {
     throw new HttpError(400, "invalid_photo_name");
   }
-}
-
-function checksum(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
 }
 
 function photoName(name, type) {

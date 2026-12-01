@@ -55,7 +55,7 @@ END;
 $$;
 
 SELECT myllo_test.assert_true(
-    (SELECT count(*) FROM myllo_meta.schema_migrations) = 5, 'all migration versions recorded once'
+    (SELECT count(*) FROM myllo_meta.schema_migrations) = 6, 'all migration versions recorded once'
 );
 
 INSERT INTO myllo.workspaces (id, name) VALUES (:'a', 'Attività A'), (:'b', 'Attività B');

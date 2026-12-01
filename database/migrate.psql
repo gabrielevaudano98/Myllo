@@ -66,4 +66,15 @@ SELECT EXISTS (
     INSERT INTO myllo_meta.schema_migrations (version) VALUES ('005_workspace_profile');
 \endif
 
+SELECT EXISTS (
+    SELECT 1 FROM myllo_meta.schema_migrations WHERE version = '006_workspace_logo'
+) AS workspace_logo_applied
+\gset
+\if :workspace_logo_applied
+    \echo 006_workspace_logo already applied
+\else
+    \ir migrations/006_workspace_logo.sql
+    INSERT INTO myllo_meta.schema_migrations (version) VALUES ('006_workspace_logo');
+\endif
+
 COMMIT;

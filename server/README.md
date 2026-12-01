@@ -22,6 +22,8 @@ Imposta `MYLLO_REQUIRE_VERIFIED_EMAIL=true` quando la conferma è attiva per il 
 
 Per abilitare gli allegati, configura `MYLLO_PHOTO_BUCKET` con un bucket privato del branch Neon. Imposta `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY` nel server. Il client S3 usa SigV4 e richieste path-style. Il browser riceve i file dal backend autenticato. I byte restano nello storage e PostgreSQL conserva i metadati e la chiave generata. [Neon Object Storage](https://neon.com/docs/storage/get-started)
 
+Il logo dell’attività usa lo stesso bucket. Applica la migrazione `006_workspace_logo` prima di aggiornare il server. I membri dell’attività leggono il logo da `GET /api/workspaces/:id/profile/logo/content`. Il percorso `/profile/logo` restituisce lo stato e la versione. Il titolare usa la versione corrente nell’header `X-Myllo-Logo-Version` per caricare (PUT, PNG/JPEG/WebP fino a 1 MiB) o rimuovere (DELETE) il logo. Ogni attività ha due chiavi di storage, così una sostituzione interrotta preserva il logo attivo. La rimozione pulisce entrambe le chiavi e può essere ripresa dalla scheda se lo storage è indisponibile.
+
 Le bozze supportano fino a 20 foto, ciascuna fino a 12 MiB, in JPEG, PNG, WebP o HEIC. L’editor mostra JPEG, PNG e WebP in anteprima e permette di scaricare HEIC per aprirlo sul dispositivo. I file sono disponibili nelle note di lavoro e restano fuori dal documento cliente.
 
 ## Contratto HTTP

@@ -4,6 +4,7 @@ import type { PriceEntry } from "./price-book";
 
 export type Workspace = { id: string; name: string; role: "owner" | "editor" | "viewer" };
 export type BusinessProfile = { id: string; name: string; email: string; phone: string; address: string; taxNumber: string; version: number };
+export type BusinessLogo = { version: number; present: boolean; cleanupPending: boolean; available: boolean };
 type QuoteSummary = { id: string; title: string; kind: QuoteKind; client: string; site: string; contactId: string | null };
 type QuoteLinks = { contactId: string | null; siteId: string | null; dealId: string | null };
 export type WorkspaceQuote = QuoteLinks & { id: string; version: number; draft: Quote; resumeAt: string | null };
@@ -45,6 +46,7 @@ export function workspaceApi(getToken: () => Promise<string>) {
   }
 
   const workspacePath = (workspace: string) => `/api/workspaces/${encodeURIComponent(workspace)}`;
+  const logoPath = (workspace: string) => workspacePath(workspace) + "/profile/logo";
   const listPath = (workspace: string) => workspacePath(workspace) + "/quotes";
   const quotePath = (workspace: string, id: string) => `${listPath(workspace)}/${encodeURIComponent(id)}`;
   const photoPath = (workspace: string, quote: string, id?: string) => (
@@ -68,6 +70,19 @@ export function workspaceApi(getToken: () => Promise<string>) {
       const { name, email, phone, address, taxNumber, version } = profile;
       return (await request<{ profile: BusinessProfile }>(workspacePath(workspace) + "/profile",
         catalogWrite("PUT", { name, email, phone, address, taxNumber, expectedVersion: version }, signal))).profile;
+    },
+    async businessLogo(workspace: string, signal: AbortSignal) {
+      return (await request<{ logo: BusinessLogo }>(logoPath(workspace), { signal })).logo;
+    },
+    async businessLogoContent(workspace: string, signal: AbortSignal) {
+      return (await send(logoPath(workspace) + "/content", { signal })).blob();
+    },
+    async saveBusinessLogo(workspace: string, version: number, signal: AbortSignal, file?: File) {
+      const response = await send(logoPath(workspace), {
+        method: file ? "PUT" : "DELETE", signal, body: file,
+        headers: { "X-Myllo-Logo-Version": String(version), ...(file && { "Content-Type": "application/octet-stream" }) },
+      }, 30_000);
+      return ((await response.json()) as { logo: BusinessLogo }).logo;
     },
     page(workspace: string, after: string | null, signal: AbortSignal, contactId?: string) {
       const query = new URLSearchParams();

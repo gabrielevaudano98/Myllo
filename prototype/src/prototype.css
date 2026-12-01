@@ -455,6 +455,41 @@
   justify-self: start;
 }
 
+.myllo-business-logo {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding-block: 18px;
+  border-block: 1px solid var(--myllo-rule);
+}
+
+.myllo-business-logo :is(h2, p) {
+  margin: 0;
+}
+
+.myllo-business-logo h2 {
+  font-size: 16px;
+}
+
+.myllo-business-logo img {
+  display: block;
+  box-sizing: border-box;
+  width: min(100%, 180px);
+  height: 96px;
+  padding: 10px;
+  border: 1px solid var(--myllo-rule);
+  border-radius: 12px;
+  background: white;
+  object-fit: contain;
+}
+
+.myllo-logo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
 .myllo-activity-choice {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

@@ -14,7 +14,7 @@ const b = "bbbbbbbb-0000-4000-8000-000000000002";
 const quoteId = "40000000-0000-4000-8000-000000000001";
 const issuer = "https://auth.example.test";
 
-test("signed accounts create isolated activities and save drafts, contacts, prices and photos", async () => {
+test("signed accounts manage isolated activities, drafts, contacts, prices, photos and logos", async () => {
   assert.ok(process.env.MYLLO_TEST_DATABASE_URL, "MYLLO_TEST_DATABASE_URL must point to the test-only role");
   const pool = new Pool({ connectionString: process.env.MYLLO_TEST_DATABASE_URL, max: 2 });
   const admin = new Pool();
@@ -284,6 +284,62 @@ test("signed accounts create isolated activities and save drafts, contacts, pric
     assert.deepEqual(await request(attachmentList(a), alice), { attachments: [] });
     assert.deepEqual(await upload(photoA, alice, raster, 409), { error: "attachment_conflict" });
     assert.equal(photos.objects.has(objectA), false);
+    assert.equal(photos.objects.has(objectB), true);
+
+    const logoPath = `${profilePath(a)}/logo`;
+    const logoContent = `${logoPath}/content`;
+    const empty = { version: 0, present: false, cleanupPending: false, available: true };
+    const alternate = Buffer.concat([raster, Buffer.from([1])]);
+    async function changeLogo(auth, version, bytes, expectedStatus = 200) {
+      const response = await fetch(baseUrl + logoPath, {
+        method: bytes ? "PUT" : "DELETE", body: bytes,
+        headers: { Authorization: `Bearer ${auth}`, "X-Myllo-Logo-Version": String(version) },
+      });
+      const result = await response.json();
+      assert.equal(response.status, expectedStatus, JSON.stringify(result));
+      return result;
+    }
+    async function readLogo(auth) {
+      const response = await fetch(baseUrl + logoContent, { headers: { Authorization: `Bearer ${auth}` } });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-type"), "image/png");
+      assert.equal(response.headers.get("cache-control"), "private, no-store");
+      assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+      return Buffer.from(await response.arrayBuffer());
+    }
+    assert.deepEqual(await request(logoPath, viewer), { logo: empty });
+    assert.deepEqual(await request(logoPath, null, undefined, 401), { error: "unauthorized" });
+    assert.deepEqual(await request(logoPath, bob, undefined, 404), { error: "not_found" });
+    assert.deepEqual(await changeLogo(viewer, 0, raster, 403), { error: "owner_required" });
+    assert.deepEqual(await changeLogo(memberOfBoth, 0, raster, 403), { error: "owner_required" });
+    assert.deepEqual(await changeLogo(alice, -1, raster, 400), { error: "invalid_logo_version" });
+    assert.deepEqual(await changeLogo(alice, 0, Buffer.from("<svg/>"), 415), { error: "unsupported_logo" });
+    assert.deepEqual(await changeLogo(alice, 0, Buffer.alloc(1048577), 413), { error: "body_too_large" });
+    assert.deepEqual(await changeLogo(alice, 0, raster), { logo: { ...empty, version: 1, present: true } });
+    assert.deepEqual(await readLogo(viewer), raster);
+    assert.deepEqual(await request(logoContent, bob, undefined, 404), { error: "not_found" });
+    assert.deepEqual(await changeLogo(alice, 0, alternate, 409), { error: "logo_conflict" });
+    assert.deepEqual(await changeLogo(viewer, 1, undefined, 403), { error: "owner_required" });
+    assert.equal(photos.objects.get(`${a}/business-logo/0`).cache, "private, no-store");
+
+    photos.failAfterWrite("PUT");
+    assert.deepEqual(await changeLogo(alice, 1, alternate, 503), { error: "logo_storage_unavailable" });
+    assert.deepEqual(await readLogo(alice), raster);
+    assert.deepEqual(await changeLogo(alice, 1, alternate), { logo: { ...empty, version: 2, present: true } });
+    const beforeLogoRetry = photos.operations.length;
+    assert.deepEqual(await changeLogo(alice, 1, alternate), { logo: { ...empty, version: 2, present: true } });
+    assert.equal(photos.operations.length, beforeLogoRetry);
+    assert.deepEqual(await readLogo(alice), alternate);
+    assert.deepEqual(await changeLogo(alice, 1, undefined, 409), { error: "logo_conflict" });
+
+    photos.failAfterWrite("DELETE");
+    assert.deepEqual(await changeLogo(alice, 2, undefined, 503), { error: "logo_storage_unavailable" });
+    assert.deepEqual(await request(logoPath, alice), { logo: { ...empty, version: 3, cleanupPending: true } });
+    assert.deepEqual(await request(logoContent, viewer, undefined, 404), { error: "not_found" });
+    assert.deepEqual(await changeLogo(alice, 3, raster, 409), { error: "logo_cleanup_pending" });
+    assert.deepEqual(await changeLogo(alice, 3), { logo: { ...empty, version: 3 } });
+    assert.deepEqual(await changeLogo(alice, 2), { logo: { ...empty, version: 3 } });
+    assert.equal([...photos.objects.keys()].some((key) => key.startsWith(`${a}/business-logo/`)), false);
     assert.equal(photos.objects.has(objectB), true);
     assert.deepEqual(failures, []);
   } finally {
