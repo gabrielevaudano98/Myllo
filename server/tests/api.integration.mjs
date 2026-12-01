@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import test from "node:test";
+import { crc32 } from "node:zlib";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Pool } from "pg";
+import sharp from "sharp";
 import { newQuote } from "../../prototype/src/quote-drafts.ts";
 import { createApi } from "../src/app.mjs";
 import { tokenVerifier } from "../src/auth.mjs";
@@ -289,7 +291,17 @@ test("signed accounts manage isolated activities, drafts, contacts, prices, phot
     const logoPath = `${profilePath(a)}/logo`;
     const logoContent = `${logoPath}/content`;
     const empty = { version: 0, present: false, cleanupPending: false, available: true };
-    const alternate = Buffer.concat([raster, Buffer.from([1])]);
+    const sample = sharp({ create: { width: 1, height: 1, channels: 3, background: "red" } });
+    const [logoPng, logoJpeg, logoWebp, oversizedDimensions] = await Promise.all([
+      sample.clone().png().toBuffer(), sample.clone().jpeg().toBuffer(), sample.clone().webp().toBuffer(),
+      sharp({ create: { width: 2049, height: 2048, channels: 3, background: "blue" } }).png().toBuffer(),
+    ]);
+    // Pad the valid PNG to exactly 1 MiB with a text chunk before IEND.
+    const padding = Buffer.alloc(1048576 - logoPng.length, "A");
+    padding.writeUInt32BE(padding.length - 12);
+    padding.write("tEXtNote\0", 4);
+    padding.writeUInt32BE(crc32(padding.subarray(4, -4)), padding.length - 4);
+    const atLimit = Buffer.concat([logoPng.subarray(0, -12), padding, logoPng.subarray(-12)]);
     async function changeLogo(auth, version, bytes, expectedStatus = 200) {
       const response = await fetch(baseUrl + logoPath, {
         method: bytes ? "PUT" : "DELETE", body: bytes,
@@ -299,10 +311,10 @@ test("signed accounts manage isolated activities, drafts, contacts, prices, phot
       assert.equal(response.status, expectedStatus, JSON.stringify(result));
       return result;
     }
-    async function readLogo(auth) {
+    async function readLogo(auth, mediaType = "image/png") {
       const response = await fetch(baseUrl + logoContent, { headers: { Authorization: `Bearer ${auth}` } });
       assert.equal(response.status, 200);
-      assert.equal(response.headers.get("content-type"), "image/png");
+      assert.equal(response.headers.get("content-type"), mediaType);
       assert.equal(response.headers.get("cache-control"), "private, no-store");
       assert.equal(response.headers.get("x-content-type-options"), "nosniff");
       return Buffer.from(await response.arrayBuffer());
@@ -314,31 +326,35 @@ test("signed accounts manage isolated activities, drafts, contacts, prices, phot
     assert.deepEqual(await changeLogo(memberOfBoth, 0, raster, 403), { error: "owner_required" });
     assert.deepEqual(await changeLogo(alice, -1, raster, 400), { error: "invalid_logo_version" });
     assert.deepEqual(await changeLogo(alice, 0, Buffer.from("<svg/>"), 415), { error: "unsupported_logo" });
+    assert.deepEqual(await changeLogo(alice, 0, logoPng.subarray(0, 24), 415), { error: "invalid_logo_image" });
+    assert.deepEqual(await changeLogo(alice, 0, oversizedDimensions, 415), { error: "invalid_logo_image" });
     assert.deepEqual(await changeLogo(alice, 0, Buffer.alloc(1048577), 413), { error: "body_too_large" });
-    assert.deepEqual(await changeLogo(alice, 0, raster), { logo: { ...empty, version: 1, present: true } });
-    assert.deepEqual(await readLogo(viewer), raster);
+    assert.deepEqual(await changeLogo(alice, 0, atLimit), { logo: { ...empty, version: 1, present: true } });
+    assert.deepEqual(await readLogo(viewer), atLimit);
     assert.deepEqual(await request(logoContent, bob, undefined, 404), { error: "not_found" });
-    assert.deepEqual(await changeLogo(alice, 0, alternate, 409), { error: "logo_conflict" });
+    assert.deepEqual(await changeLogo(alice, 0, logoJpeg, 409), { error: "logo_conflict" });
     assert.deepEqual(await changeLogo(viewer, 1, undefined, 403), { error: "owner_required" });
     assert.equal(photos.objects.get(`${a}/business-logo/0`).cache, "private, no-store");
 
     photos.failAfterWrite("PUT");
-    assert.deepEqual(await changeLogo(alice, 1, alternate, 503), { error: "logo_storage_unavailable" });
-    assert.deepEqual(await readLogo(alice), raster);
-    assert.deepEqual(await changeLogo(alice, 1, alternate), { logo: { ...empty, version: 2, present: true } });
+    assert.deepEqual(await changeLogo(alice, 1, logoJpeg, 503), { error: "logo_storage_unavailable" });
+    assert.deepEqual(await readLogo(alice), atLimit);
+    assert.deepEqual(await changeLogo(alice, 1, logoJpeg), { logo: { ...empty, version: 2, present: true } });
     const beforeLogoRetry = photos.operations.length;
-    assert.deepEqual(await changeLogo(alice, 1, alternate), { logo: { ...empty, version: 2, present: true } });
+    assert.deepEqual(await changeLogo(alice, 1, logoJpeg), { logo: { ...empty, version: 2, present: true } });
     assert.equal(photos.operations.length, beforeLogoRetry);
-    assert.deepEqual(await readLogo(alice), alternate);
+    assert.deepEqual(await readLogo(alice, "image/jpeg"), logoJpeg);
     assert.deepEqual(await changeLogo(alice, 1, undefined, 409), { error: "logo_conflict" });
+    assert.deepEqual(await changeLogo(alice, 2, logoWebp), { logo: { ...empty, version: 3, present: true } });
+    assert.deepEqual(await readLogo(alice, "image/webp"), logoWebp);
 
     photos.failAfterWrite("DELETE");
-    assert.deepEqual(await changeLogo(alice, 2, undefined, 503), { error: "logo_storage_unavailable" });
-    assert.deepEqual(await request(logoPath, alice), { logo: { ...empty, version: 3, cleanupPending: true } });
+    assert.deepEqual(await changeLogo(alice, 3, undefined, 503), { error: "logo_storage_unavailable" });
+    assert.deepEqual(await request(logoPath, alice), { logo: { ...empty, version: 4, cleanupPending: true } });
     assert.deepEqual(await request(logoContent, viewer, undefined, 404), { error: "not_found" });
-    assert.deepEqual(await changeLogo(alice, 3, raster, 409), { error: "logo_cleanup_pending" });
-    assert.deepEqual(await changeLogo(alice, 3), { logo: { ...empty, version: 3 } });
-    assert.deepEqual(await changeLogo(alice, 2), { logo: { ...empty, version: 3 } });
+    assert.deepEqual(await changeLogo(alice, 4, logoPng, 409), { error: "logo_cleanup_pending" });
+    assert.deepEqual(await changeLogo(alice, 4), { logo: { ...empty, version: 4 } });
+    assert.deepEqual(await changeLogo(alice, 3), { logo: { ...empty, version: 4 } });
     assert.equal([...photos.objects.keys()].some((key) => key.startsWith(`${a}/business-logo/`)), false);
     assert.equal(photos.objects.has(objectB), true);
     assert.deepEqual(failures, []);

@@ -15,7 +15,7 @@ const alice = { id: "alice", email: "alice@example.test", emailVerified: true };
 const bob = { id: "bob", email: "bob@example.test", emailVerified: true };
 const viewer = { id: "viewer", email: "viewer@example.test", emailVerified: true };
 const newOwner = { id: "new-owner", email: "nuovo@example.test", emailVerified: true };
-const logoSample = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==", "base64");
+const logoSample = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADUlEQVQImWP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==", "base64");
 
 async function fixture(page: Page, origin: string | undefined, account: typeof alice | null = null) {
   const memberships: Record<string, Workspace[]> = {
@@ -47,6 +47,7 @@ async function fixture(page: Page, origin: string | undefined, account: typeof a
   }]]);
   const photos = new Map<string, PhotoAttachment & { bytes: Buffer }>();
   let photoInterrupted = false;
+  let logoInterrupted = false;
   const exp = Math.floor(Date.now() / 1000) + 900;
   const token = (actor: typeof alice) => `e30.${Buffer.from(JSON.stringify({ sub: actor.id, exp })).toString("base64url")}.test`;
   const headers = {
@@ -109,6 +110,10 @@ async function fixture(page: Page, origin: string | undefined, account: typeof a
         } });
       }
       if (membership.role !== "owner") return route.fulfill({ status: 403, json: { error: "owner_required" } });
+      if (method === "PUT" && logoInterrupted) {
+        logoInterrupted = false;
+        return route.fulfill({ status: 503, json: { error: "logo_storage_unavailable" } });
+      }
       const version = current?.logo.version ?? 0;
       if (route.request().headers()["x-myllo-logo-version"] !== String(version)) {
         return route.fulfill({ status: 409, json: { error: "logo_conflict" } });
@@ -195,7 +200,11 @@ async function fixture(page: Page, origin: string | undefined, account: typeof a
     rows.set(quoteId, quote);
     return route.fulfill({ status: previous ? 200 : 201, json: { quote } });
   });
-  return { atelier, bottega, contacts, prices, photos, profiles, logos, newDrafts, interruptPhoto: () => { photoInterrupted = true; } };
+  return {
+    atelier, bottega, contacts, prices, photos, profiles, logos, newDrafts,
+    interruptPhoto: () => { photoInterrupted = true; },
+    interruptLogo: () => { logoInterrupted = true; },
+  };
 }
 
 async function signIn(page: Page, email: string) {
@@ -298,7 +307,7 @@ test("crea la prima attività, salva un preventivo e completa i dati aziendali",
 });
 
 test("il titolare carica, sostituisce e rimuove il logo dell’attività", async ({ page, baseURL }) => {
-  const { logos } = await fixture(page, baseURL, alice);
+  const { logos, interruptLogo } = await fixture(page, baseURL, alice);
   await page.goto("/");
   const profile = page.getByRole("button", { name: "Dati attività Finiture Alba", exact: true });
   await profile.click();
@@ -312,7 +321,13 @@ test("il titolare carica, sostituisce e rimuove il logo dell’attività", async
   await expect(logo.getByText("Logo salvato.")).toBeVisible();
   const image = logo.getByRole("img", { name: "Logo aziendale" });
   await expect(image).toHaveJSProperty("naturalWidth", 1);
-  const replacement = Buffer.concat([logoSample, Buffer.from([1])]);
+  const replacement = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADUlEQVQImWNgYPj/HwADAgH/xCAAOgAAAABJRU5ErkJggg==", "base64");
+  const previous = await image.getAttribute("src");
+  interruptLogo();
+  await picker.setInputFiles({ name: "nuovo-logo.png", mimeType: "image/png", buffer: replacement });
+  await expect(logo.getByRole("alert")).toHaveText("Impossibile salvare il logo. Riprova.");
+  expect(await image.getAttribute("src")).toBe(previous);
+  expect(logos.get(activityA)?.logo.version).toBe(1);
   const fileChooser = page.waitForEvent("filechooser");
   await logo.getByRole("button", { name: "Sostituisci logo" }).click();
   await (await fileChooser).setFiles({ name: "nuovo-logo.png", mimeType: "image/png", buffer: replacement });

@@ -22,7 +22,7 @@ Imposta `MYLLO_REQUIRE_VERIFIED_EMAIL=true` quando la conferma è attiva per il 
 
 Per abilitare gli allegati, configura `MYLLO_PHOTO_BUCKET` con un bucket privato del branch Neon. Imposta `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY` nel server. Il client S3 usa SigV4 e richieste path-style. Il browser riceve i file dal backend autenticato. I byte restano nello storage e PostgreSQL conserva i metadati e la chiave generata. [Neon Object Storage](https://neon.com/docs/storage/get-started)
 
-Il logo dell’attività usa lo stesso bucket. Applica la migrazione `006_workspace_logo` prima di aggiornare il server. I membri dell’attività leggono il logo da `GET /api/workspaces/:id/profile/logo/content`. Il percorso `/profile/logo` restituisce lo stato e la versione. Il titolare usa la versione corrente nell’header `X-Myllo-Logo-Version` per caricare (PUT, PNG/JPEG/WebP fino a 1 MiB) o rimuovere (DELETE) il logo. Ogni attività ha due chiavi di storage, così una sostituzione interrotta preserva il logo attivo. La rimozione pulisce entrambe le chiavi e può essere ripresa dalla scheda se lo storage è indisponibile.
+Il logo dell’attività usa lo stesso bucket. Applica la migrazione `006_workspace_logo` prima di aggiornare il server. Ogni attività ha due chiavi di storage, così una sostituzione interrotta preserva il logo attivo. La rimozione pulisce entrambe le chiavi e può essere ripresa dalla scheda se lo storage è indisponibile. Il server decodifica l’immagine con [Sharp](https://github.com/lovell/sharp) prima di salvarla.
 
 Le bozze supportano fino a 20 foto, ciascuna fino a 12 MiB, in JPEG, PNG, WebP o HEIC. L’editor mostra JPEG, PNG e WebP in anteprima e permette di scaricare HEIC per aprirlo sul dispositivo. I file sono disponibili nelle note di lavoro e restano fuori dal documento cliente.
 
@@ -33,6 +33,9 @@ Le bozze supportano fino a 20 foto, ciascuna fino a 12 MiB, in JPEG, PNG, WebP o
 | `GET /api/workspaces` | Attività a cui l’utente appartiene e il ruolo associato. |
 | `POST /api/workspaces` | Crea la prima attività da `name` e associa l’account autenticato come titolare. L’email deve risultare verificata nel JWT. Un account già associato riceve `409 workspace_exists` e può ricaricare l’elenco. |
 | `GET`, `PUT /api/workspaces/{activityId}/profile` | I membri consultano nome, recapiti, sede e identificativo fiscale. Il titolare può aggiornare i dati con `expectedVersion` e riceve `409 profile_conflict` se la scheda è stata modificata. |
+| `GET /api/workspaces/{activityId}/profile/logo` | Stato e versione del logo. Accessibile ai membri dell’attività. |
+| `GET /api/workspaces/{activityId}/profile/logo/content` | Immagine privata con il suo tipo MIME, oppure `404` se assente. Accessibile ai membri dell’attività. |
+| `PUT`, `DELETE /api/workspaces/{activityId}/profile/logo` | Il titolare invia la versione in `X-Myllo-Logo-Version`. Il caricamento accetta PNG, JPEG e WebP statici fino a 1 MiB e 4.194.304 pixel. Restituisce `413` per un file oltre 1 MiB, `415` per un’immagine non valida o non supportata e `409 logo_conflict` se la versione è superata. Una rimozione da completare blocca un nuovo caricamento con `409 logo_cleanup_pending`. |
 | `GET /api/workspaces/{activityId}/quotes` | Metadati di massimo 50 bozze per pagina, in ordine di creazione decrescente. Passare `nextCursor` come `after`. Il filtro facoltativo `contactId` restituisce le bozze collegate alla scheda cliente. |
 | `GET /api/workspaces/{activityId}/quotes/{quoteId}` | Bozza completa, campi collegati e versione corrente. |
 | `PUT /api/workspaces/{activityId}/quotes/{quoteId}` | Crea o aggiorna la bozza da un corpo JSON di massimo 256 KiB. |

@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { maxLogoBytes } from "../../prototype/src/workspace-logo-limits.ts";
 import { asActor, requireWorkspace } from "./database.mjs";
 import { HttpError } from "./http-error.mjs";
@@ -5,6 +6,33 @@ import { checksum, rasterMediaType } from "./images.mjs";
 import { readBody } from "./request-body.mjs";
 
 const columns = "logo_version, logo_slot, logo_media_type, logo_byte_size, logo_sha256, logo_cleanup_pending";
+const maxLogoPixels = 4_194_304;
+
+function isAnimatedPng(bytes) {
+  // The animation control chunk precedes IDAT. The PNG decoder validates the pixel data.
+  for (let offset = 8; offset + 8 <= bytes.length; offset += bytes.readUInt32BE(offset) + 12) {
+    const type = bytes.toString("ascii", offset + 4, offset + 8);
+    if (type === "acTL") return true;
+    if (type === "IDAT") break;
+  }
+  return false;
+}
+
+async function validateLogo(bytes) {
+  const mediaType = rasterMediaType(bytes);
+  if (!mediaType) throw new HttpError(415, "unsupported_logo");
+  try {
+    const image = sharp(bytes, { failOn: "warning", limitInputPixels: maxLogoPixels, limitInputChannels: 4 });
+    const { format, pages } = await image.metadata();
+    if (`image/${format}` !== mediaType || (pages ?? 1) !== 1 || (format === "png" && isAnimatedPng(bytes))) {
+      throw new Error("Unsupported logo format");
+    }
+    await image.raw().toBuffer();
+  } catch {
+    throw new HttpError(415, "invalid_logo_image");
+  }
+  return mediaType;
+}
 
 function logoState(row, storage) {
   return { version: row.logo_version, present: row.logo_slot !== null, cleanupPending: row.logo_cleanup_pending, available: Boolean(storage) };
@@ -73,8 +101,7 @@ export async function workspaceLogoRequest(request, pool, storage, { actor, work
     await scoped(async () => {}, false);
     const expected = logoVersion(request);
     const bytes = await readBody(request, maxLogoBytes);
-    const mediaType = rasterMediaType(bytes);
-    if (!mediaType) throw new HttpError(415, "unsupported_logo");
+    const mediaType = await validateLogo(bytes);
     const hash = checksum(bytes);
 
     return scoped(async (db) => {

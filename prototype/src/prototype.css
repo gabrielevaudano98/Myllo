@@ -479,7 +479,7 @@
   padding: 10px;
   border: 1px solid var(--myllo-rule);
   border-radius: 12px;
-  background: white;
+  background: var(--myllo-white);
   object-fit: contain;
 }
 
