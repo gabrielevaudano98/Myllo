@@ -60,8 +60,10 @@ function useQuote() {
   return state;
 }
 
-function Toolbar({ onBack }: { onBack?: () => void }) {
-  const { storageStatus, retryDraftSave, copyConflict } = useQuote();
+function Toolbar({ onBack, announceDraftStatus }: { onBack?: () => void; announceDraftStatus: boolean }) {
+  const state = useQuote();
+  const { activeId, storageStatus, retryDraftSave, copyConflict, readOnly } = state;
+  const announce = announceDraftStatus && activeId && !readOnly;
   const [copying, setCopying] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
 
@@ -85,6 +87,12 @@ function Toolbar({ onBack }: { onBack?: () => void }) {
         </button>
       )}
       <span className="myllo-wordmark">Myllo</span>
+      <span className="myllo-visually-hidden" aria-live="polite" aria-atomic="true">
+        {announce ? draftSaveMessage(state) : ""}
+      </span>
+      {storageStatus === "offline" && (
+        <span className="myllo-storage-offline" aria-hidden="true">Bozza da sincronizzare</span>
+      )}
       {storageStatus === "unavailable" && (
         <button className="myllo-storage-retry" type="button" onClick={retryDraftSave}>
           <span>Bozza non salvata</span>
@@ -102,7 +110,7 @@ function Toolbar({ onBack }: { onBack?: () => void }) {
 }
 
 function toolbar(flow: FlowControls) {
-  return <Toolbar onBack={flow.canGoBack ? flow.pop : undefined} />;
+  return <Toolbar onBack={flow.canGoBack ? flow.pop : undefined} announceDraftStatus={flow.current.id !== "editor"} />;
 }
 
 function Screen({ id, className = "", children }: { id: string; className?: string; children: ReactNode }) {
@@ -980,17 +988,22 @@ function focusInEditor(field: HTMLElement) {
   field.addEventListener("blur", () => observer.disconnect(), { once: true });
 }
 
-function DraftSaveStatus() {
-  const { storageStatus, online, connected, readOnly } = useQuote();
-  const message = {
+function draftSaveMessage({ storageStatus, online, connected }: QuoteState) {
+  return {
     saved: connected ? (online ? "Bozza salvata nell’attività" : "Bozza salvata nell’attività. Sei offline.") :
       (online ? "Bozza salvata su questo dispositivo" : "Bozza salvata su questo dispositivo. Sei offline."),
     saving: "Salvataggio della bozza in corso…",
+    offline: "Sei offline. Le modifiche restano in questa scheda. Tienila aperta per sincronizzarle al ritorno della rete.",
     unavailable: "Il salvataggio non è riuscito. Le modifiche sono ancora in questa scheda. Riprova prima di chiuderla.",
     conflict: "Una bozza è stata aggiornata altrove. Salva una copia per conservare le tue modifiche.",
   }[storageStatus];
+}
 
-  return <p className="myllo-save-status" data-state={storageStatus} role="status">{readOnly ? "Sola lettura" : message}</p>;
+function DraftSaveStatus() {
+  const state = useQuote();
+  return <p className="myllo-save-status" data-state={state.storageStatus} role="status">
+    {state.readOnly ? "Sola lettura" : draftSaveMessage(state)}
+  </p>;
 }
 
 function Editor() {

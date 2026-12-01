@@ -38,14 +38,23 @@ La home di presentazione adotta la direzione editoriale chiara. La copertina del
 
 Quantità, inclusioni ed esclusioni sono consultabili nella home. Il test del percorso mobile confronta il totale con quello del PDF effettivamente scaricato e con l’anteprima nell’app, e verifica la riservatezza delle note.
 
-## Esiti del salvataggio locale e testi dell’editor
+## Stati delle bozze e del salvataggio
 
 | Stato | Messaggio e azione |
 | --- | --- |
 | Bozza in salvataggio | L’editor indica che la scrittura è in corso. |
-| Bozza salvata | L’editor conferma che i dati sono conservati su questo dispositivo. Se manca la rete, lo indica esplicitamente. |
+| Bozza locale salvata | L’editor conferma che i dati sono conservati su questo dispositivo. Se manca la rete, lo indica esplicitamente. |
+| Modifiche nell’attività durante un’interruzione di rete | L’intestazione indica «Bozza da sincronizzare». L’editor spiega che le modifiche sono nella scheda aperta. Al ritorno della rete, Myllo riprova e attende la conferma del server. |
+| Bozza salvata nell’attività | L’editor conferma il salvataggio quando il server accetta la versione. Un ricaricamento riapre la versione salvata. |
 | Errore di salvataggio | L’editor indica che le modifiche sono ancora nella scheda. Riprova resta disponibile nell’intestazione mentre si naviga nell’app. Finché ci sono scritture in attesa, il browser può chiedere conferma prima di chiudere la scheda. |
+| Attività senza bozze | L’elenco mostra «Nessuna bozza salvata». Il pulsante «Nuovo preventivo» è disponibile a chi ha il permesso di scrittura. |
 | Elenco filtrato senza risultati | La pagina distingue il filtro per stato dalla ricerca testuale e offre un’azione per tornare alle bozze. |
 | Anteprima | I testi accanto a Sintetico e Dettagliato chiariscono cosa viene mostrato nel documento. |
 
-La revisione del copy ha seguito il criterio di spiegare esito, conseguenza e prossima azione. I percorsi coperti dai test includono una scrittura bloccata, una lettura temporaneamente indisponibile, la ricerca senza risultati e il salvataggio offline con l’app già aperta. La sincronizzazione tra dispositivi richiede il relativo flusso applicativo. [Impeccable Clarify](https://github.com/pbakaus/impeccable/blob/main/.agent/skills/impeccable/reference/clarify.md)
+La CI verifica l’elenco vuoto, la ricerca senza risultati, la scrittura locale bloccata e la riapertura di una bozza dopo un salvataggio offline. Per l’editor collegato prova con un’API simulata il recupero da rete assente e da risposta HTTP 503. Verifica il testo in ogni stato e confronta i dati sul server simulato prima e dopo la sincronizzazione. [Issue #56](https://github.com/gabrielevaudano98/Myllo/issues/56)
+
+## Inserimento misure e accessibilità
+
+Su iPhone e Pixel 10 simulati in Chromium, i test inseriscono una detrazione oltre la superficie disponibile. Il focus torna alle aperture, il campo espone nome e descrizione dell’errore, il contrasto del messaggio raggiunge 4,5:1 e campo e comando Indietro raggiungono 44 px. La tastiera accetta `3,57` e l’anteprima mostra il totale corretto di 562,88 €.
+
+Il collaudo su dispositivo fisico deve ripetere la correzione con VoiceOver e TalkBack, verificare l’annuncio del cambio di stato e controllare che l’errore e il campo restino raggiungibili con la tastiera aperta. Per il salvataggio, ripetere il passaggio offline e online nell’attività con un lavoro fittizio, lasciare aperta la scheda e riaprire la bozza dopo la conferma. [Issue #19](https://github.com/gabrielevaudano98/Myllo/issues/19) · [Issue #56](https://github.com/gabrielevaudano98/Myllo/issues/56)

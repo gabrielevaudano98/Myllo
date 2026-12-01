@@ -48,6 +48,7 @@ async function fixture(page: Page, origin: string | undefined, account: typeof a
   const photos = new Map<string, PhotoAttachment & { bytes: Buffer }>();
   let photoInterrupted = false;
   let logoInterrupted = false;
+  let saveInterruption: Promise<void> | undefined;
   const exp = Math.floor(Date.now() / 1000) + 900;
   const token = (actor: typeof alice) => `e30.${Buffer.from(JSON.stringify({ sub: actor.id, exp })).toString("base64url")}.test`;
   const headers = {
@@ -194,6 +195,12 @@ async function fixture(page: Page, origin: string | undefined, account: typeof a
     if (method === "GET") {
       return previous ? route.fulfill({ json: { quote: previous } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
     }
+    if (saveInterruption) {
+      const interruption = saveInterruption;
+      saveInterruption = undefined;
+      await interruption;
+      return route.fulfill({ status: 503, json: { error: "server_unavailable" } });
+    }
     const { expectedVersion, draft, resumeAt, contactId, siteId, dealId } = route.request().postDataJSON();
     if ((previous?.version ?? 0) !== expectedVersion) return route.fulfill({ status: 409, json: { error: "version_conflict" } });
     const quote = { id: quoteId, version: expectedVersion + 1, draft, resumeAt, contactId, siteId, dealId };
@@ -204,6 +211,7 @@ async function fixture(page: Page, origin: string | undefined, account: typeof a
     atelier, bottega, contacts, prices, photos, profiles, logos, newDrafts,
     interruptPhoto: () => { photoInterrupted = true; },
     interruptLogo: () => { logoInterrupted = true; },
+    interruptSave: (until = Promise.resolve()) => { saveInterruption = until; },
   };
 }
 
@@ -278,6 +286,68 @@ test("chi ha accesso in sola lettura può consultare una bozza senza modificarla
   await page.getByRole("button", { name: /Facciata di Bruno/ }).click();
   await expect(page.getByRole("textbox", { name: "Nome del lavoro" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Apri anteprima" })).toBeEnabled();
+});
+
+test("distingue modifiche offline, sincronizzazione e riprova nell’attività", async ({ page, context, baseURL }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 375, height: 667 });
+  const { atelier, interruptSave } = await fixture(page, baseURL, alice);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Finiture Alba", exact: true }).click();
+  const announcement = page.getByTestId("flow-fixed-header").locator('[aria-live="polite"]');
+  await expect(announcement).toBeEmpty();
+  await page.getByRole("button", { name: "Tutti i preventivi" }).click();
+  await expect(page.getByRole("status")).toHaveText("Nessuna bozza salvata.");
+  await expect(announcement).toBeEmpty();
+  await page.getByRole("button", { name: "Nuovo preventivo" }).click();
+  await page.getByRole("button", { name: /^A corpo / }).click();
+  const title = page.getByRole("textbox", { name: "Nome del lavoro" });
+  const status = page.getByRole("status");
+  await title.fill("Finitura in soggiorno");
+  await title.press("Tab");
+  await expect(status).toHaveText("Bozza salvata nell’attività");
+  const [original] = atelier.values();
+  expect(original.draft.title).toBe("Finitura in soggiorno");
+  await context.setOffline(true);
+  await title.fill("Finitura dopo il sopralluogo");
+  await title.press("Tab");
+  await expect(status).toContainText("Sei offline. Le modifiche restano in questa scheda.");
+  await expect(status).toBeVisible();
+  await expect(page.getByText("Bozza da sincronizzare", { exact: true })).toBeVisible();
+  expect(atelier.get(original.id)?.draft.title).toBe("Finitura in soggiorno");
+  await page.getByRole("button", { name: "Indietro" }).click();
+  await expect(announcement).toContainText("Sei offline.");
+  await context.setOffline(false);
+  await expect(announcement).toHaveText("Bozza salvata nell’attività");
+  expect(atelier.get(original.id)?.draft.title).toBe("Finitura dopo il sopralluogo");
+  await page.getByRole("button", { name: /Finitura dopo il sopralluogo/ }).click();
+  await expect(title).toHaveValue("Finitura dopo il sopralluogo");
+
+  const delayedFailure = Promise.withResolvers<void>();
+  interruptSave(delayedFailure.promise);
+  const request = page.waitForRequest((request) => request.method() === "PUT" && request.url().endsWith(`/quotes/${original.id}`));
+  await title.fill("Finitura con nuova misura");
+  await title.press("Tab");
+  await request;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  delayedFailure.resolve();
+  await expect(status).toHaveText("Bozza salvata nell’attività");
+  expect(atelier.get(original.id)?.draft.title).toBe("Finitura con nuova misura");
+
+  interruptSave();
+  await title.fill("Finitura pronta");
+  await title.press("Tab");
+  await expect(status).toContainText("Il salvataggio non è riuscito.");
+  expect(atelier.get(original.id)?.draft.title).toBe("Finitura con nuova misura");
+  const retry = page.getByRole("button", { name: "Bozza non salvata Riprova" });
+  expect(await retry.evaluate((button) => button.offsetHeight)).toBeGreaterThanOrEqual(44);
+  await retry.click();
+  await expect(status).toHaveText("Bozza salvata nell’attività");
+  expect(atelier.get(original.id)?.draft.title).toBe("Finitura pronta");
+  await page.reload();
+  await page.getByRole("button", { name: "Finiture Alba", exact: true }).click();
+  await page.getByRole("button", { name: /Finitura pronta/ }).click();
+  await expect(title).toHaveValue("Finitura pronta");
 });
 
 test("crea la prima attività, salva un preventivo e completa i dati aziendali", async ({ page, baseURL }) => {

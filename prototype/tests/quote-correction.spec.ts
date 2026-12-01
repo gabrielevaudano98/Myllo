@@ -42,44 +42,56 @@ test("corregge una bozza a corpo dopo averla riaperta", async ({ page }) => {
   await expect(document).not.toContainText("Confrontare il campione");
 });
 
-test("corregge la misura con tastiera e messaggio leggibile su uno schermo piccolo", async ({ page }) => {
-  test.setTimeout(35_000);
-  await page.setViewportSize({ width: 375, height: 667 });
-  await page.goto("/");
-  await page.getByRole("button", { name: /Tinteggiatura appartamento.*Riprendi bozza/ }).click();
-  const openings = page.getByRole("textbox", { name: "Aperture da sottrarre (m²)" });
-  const preview = page.getByRole("button", { name: "Apri anteprima" });
-  await openings.fill("60");
-  await openings.press("Tab");
-  await preview.click();
-
-  await expect(openings).toBeFocused();
-  await expect(openings).toHaveAttribute("inputmode", "decimal");
-  await expect(openings).toHaveAccessibleDescription("Le aperture devono essere inferiori a 48,60 m² di pareti lorde.");
-  await expect(openings).toBeInViewport({ ratio: 1 });
-  const error = page.getByText("Le aperture devono essere inferiori a 48,60 m² di pareti lorde.");
-  await expect(error).toBeInViewport({ ratio: 1 });
-  expect(await openings.evaluate((input) => input.offsetHeight)).toBeGreaterThanOrEqual(44);
-  const contrast = await error.evaluate((label) => {
-    function luminance(color: string) {
-      const channels = color.match(/\d+/g)?.slice(0, 3).map((part) => {
-        const value = Number(part) / 255;
-        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-      }) ?? [];
-      const [red, green, blue] = channels;
-      return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+for (const device of ["iPhone", "Pixel 10"]) {
+  test(`corregge una misura con tastiera e messaggio leggibile su ${device}`, async ({ page }) => {
+    test.setTimeout(35_000);
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.goto("/");
+    if (device === "Pixel 10") {
+      await page.getByTestId("device-picker").click();
+      await page.getByTestId("device-option-pixel-10").click();
     }
+    await page.getByRole("button", { name: /Tinteggiatura appartamento.*Riprendi bozza/ }).click();
+    const openings = page.getByRole("textbox", { name: "Aperture da sottrarre (m²)" });
+    const preview = page.getByRole("button", { name: "Apri anteprima" });
+    await openings.fill("60");
+    await openings.press("Tab");
+    await preview.click();
 
-    const foreground = luminance(getComputedStyle(label).color);
-    const background = luminance(getComputedStyle(label.closest(".myllo-room") ?? label).backgroundColor);
-    return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+    await expect(openings).toBeFocused();
+    await expect(openings).toHaveAccessibleName("Aperture da sottrarre (m²)");
+    await expect(openings).toHaveAttribute("inputmode", "decimal");
+    await expect(openings).toHaveAccessibleDescription("Le aperture devono essere inferiori a 48,60 m² di pareti lorde.");
+    // The device frame is scaled to fit, which can introduce subpixel rounding.
+    await expect(openings).toBeInViewport({ ratio: 0.999 });
+    const error = page.getByText("Le aperture devono essere inferiori a 48,60 m² di pareti lorde.");
+    await expect(error).toBeInViewport({ ratio: 0.999 });
+    expect(await openings.evaluate((input) => input.offsetHeight)).toBeGreaterThanOrEqual(44);
+    const backTarget = await page.getByRole("button", { name: "Indietro" }).evaluate((button) => (
+      Math.min(button.offsetWidth, button.offsetHeight)
+    ));
+    expect(backTarget).toBeGreaterThanOrEqual(44);
+    const contrast = await error.evaluate((label) => {
+      function luminance(color: string) {
+        const channels = color.match(/\d+/g)?.slice(0, 3).map((part) => {
+          const value = Number(part) / 255;
+          return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+        }) ?? [];
+        const [red, green, blue] = channels;
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+      }
+
+      const foreground = luminance(getComputedStyle(label).color);
+      const background = luminance(getComputedStyle(label.closest(".myllo-room") ?? label).backgroundColor);
+      return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+    });
+    expect(contrast).toBeGreaterThanOrEqual(4.5);
+    await openings.press("ControlOrMeta+a");
+    await openings.pressSequentially("3,57");
+    await expect(openings).toHaveValue("3,57");
+    await expect(openings).not.toHaveAttribute("aria-invalid");
+    await openings.press("Tab");
+    await preview.click();
+    await expect(page.getByRole("article", { name: "Documento per il cliente" })).toContainText("562,88 €");
   });
-  expect(contrast).toBeGreaterThanOrEqual(4.5);
-  await openings.press("ControlOrMeta+a");
-  await openings.pressSequentially("3,57");
-  await expect(openings).toHaveValue("3,57");
-  await expect(openings).not.toHaveAttribute("aria-invalid");
-  await openings.press("Tab");
-  await preview.click();
-  await expect(page.getByRole("article", { name: "Documento per il cliente" })).toContainText("562,88 €");
-});
+}

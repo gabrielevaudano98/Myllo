@@ -65,9 +65,12 @@ test("mantiene le modifiche aperte dopo un errore e le salva al nuovo tentativo"
 
   await page.getByRole("button", { name: "Indietro" }).click();
   await expect(page.getByRole("button", { name: /Ripresa laboratorio.*Riprendi bozza/ })).toBeVisible();
+  const announcement = page.getByTestId("flow-fixed-header").locator('[aria-live="polite"]');
+  await expect(announcement).toContainText("Il salvataggio non è riuscito.");
   await page.evaluate(() => window.dispatchEvent(new Event("test:storage-available")));
   await retry.click();
   await expect(retry).toHaveCount(0);
+  await expect(announcement).toHaveText("Bozza salvata su questo dispositivo");
   await expect.poll(() => page.evaluate(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true })))).toBe(true);
   await page.reload();
   await page.getByRole("button", { name: /Ripresa laboratorio.*Riprendi bozza/ }).click();

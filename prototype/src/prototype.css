@@ -32,8 +32,29 @@
   letter-spacing: -.06em;
 }
 
-.myllo-toolbar:has(.myllo-storage-retry) {
+.myllo-toolbar:has(.myllo-storage-retry, .myllo-storage-offline) {
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+
+.myllo-storage-offline {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  color: var(--myllo-muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: end;
+}
+
+.myllo-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .myllo-toolbar .myllo-storage-retry {

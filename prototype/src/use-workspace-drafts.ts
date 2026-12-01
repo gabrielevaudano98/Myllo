@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { isQuoteDraft, type Draft } from "./quote-drafts";
 import type { Quote } from "./quote";
 import { ApiError, type QuotePage, type Workspace, type WorkspaceApi, type WorkspaceQuote } from "./workspace-api";
 
-export type StorageStatus = "saved" | "saving" | "unavailable" | "conflict";
+export type StorageStatus = "saved" | "saving" | "offline" | "unavailable" | "conflict";
 export type ConnectedDrafts = { api: WorkspaceApi; workspace: Workspace; initial: QuotePage };
 
 function summarize(page: QuotePage): Draft[] {
@@ -28,8 +28,14 @@ export function useWorkspaceDrafts(connected?: ConnectedDrafts) {
   const pending = useRef(new Map<string, WorkspaceQuote>());
   const conflict = useRef<string>(undefined);
   const busy = useRef(false);
+  const retryAfterSave = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const scope = useRef(new AbortController());
+  const flushAfterReconnect = useEffectEvent(() => {
+    if (conflict.current || !pending.current.size) return;
+    if (busy.current) retryAfterSave.current = true;
+    else void flush();
+  });
 
   useEffect(() => {
     if (!connected) return;
@@ -40,11 +46,14 @@ export function useWorkspaceDrafts(connected?: ConnectedDrafts) {
       event.preventDefault();
       event.returnValue = true;
     };
+    const reconnect = () => flushAfterReconnect();
     window.addEventListener("beforeunload", protect);
+    window.addEventListener("online", reconnect);
     return () => {
       clearTimeout(timer.current);
       controller.abort();
       window.removeEventListener("beforeunload", protect);
+      window.removeEventListener("online", reconnect);
     };
   }, [connected]);
 
@@ -59,6 +68,10 @@ export function useWorkspaceDrafts(connected?: ConnectedDrafts) {
   async function flush() {
     if (!connected || busy.current || conflict.current || !pending.current.size) return;
     clearTimeout(timer.current);
+    if (!navigator.onLine) {
+      setStatus("offline");
+      return;
+    }
     const signal = scope.current.signal;
     busy.current = true;
     setStatus("saving");
@@ -86,9 +99,13 @@ export function useWorkspaceDrafts(connected?: ConnectedDrafts) {
       }
       setStatus("saved");
     } catch {
-      if (!signal.aborted) setStatus(conflict.current ? "conflict" : "unavailable");
+      if (!signal.aborted) setStatus(conflict.current ? "conflict" : navigator.onLine ? "unavailable" : "offline");
     } finally {
       busy.current = false;
+      if (retryAfterSave.current) {
+        retryAfterSave.current = false;
+        if (!signal.aborted) void flush();
+      }
     }
   }
 
@@ -96,8 +113,12 @@ export function useWorkspaceDrafts(connected?: ConnectedDrafts) {
     remember(row, row.version === 0);
     pending.current.set(row.id, row);
     if (conflict.current) return;
-    setStatus("saving");
     clearTimeout(timer.current);
+    if (!navigator.onLine) {
+      setStatus("offline");
+      return;
+    }
+    setStatus("saving");
     timer.current = setTimeout(() => { void flush(); }, 420);
   }
 
