@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { AccessPanel } from "./AccountAccess";
 import { KeyboardInput, useKeyboard } from "./mobile";
 import { ApiError, type BusinessProfile, type Workspace, type WorkspaceApi } from "./workspace-api";
+import { WorkspaceLogo } from "./WorkspaceLogo";
 
 export function FirstWorkspace({ api, created, refresh }: {
   api: WorkspaceApi; created: (workspace: Workspace) => void; refresh: () => void;
@@ -153,6 +154,7 @@ export function WorkspaceProfile({ api, workspace, renamed, close }: {
     {message && <p role="status">{message}</p>}
     {error && <p className="myllo-error" role="alert">{error}</p>}
     {error && (!value || conflict) && <button className="myllo-secondary" type="button" onClick={reload}>Ricarica dati</button>}
+    {value && <WorkspaceLogo key={workspace.id} api={api} workspace={workspace.id} editable={editable} />}
     <button className="myllo-quiet-button" type="button" disabled={pending} onClick={() => { keyboard.hide(); close(); }}>Torna alle attività</button>
   </AccessPanel>;
 }

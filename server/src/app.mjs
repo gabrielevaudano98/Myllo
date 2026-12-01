@@ -6,6 +6,7 @@ import { readBody } from "./request-body.mjs";
 import { attachmentRequest } from "./attachments.mjs";
 import { getQuote, isUuid, listQuotes, saveQuote } from "./quotes.mjs";
 import { businessProfile, createWorkspace, listWorkspaces, updateBusinessProfile } from "./workspaces.mjs";
+import { workspaceLogoRequest } from "./workspace-logo.mjs";
 
 const maxJsonBytes = 256 * 1024;
 
@@ -71,6 +72,26 @@ export function createApi({ pool, verifyToken, attachmentStore, logError = conso
           return updateBusinessProfile(db, workspace, input);
         });
         reply(response, 200, result);
+        return;
+      }
+
+      const logo = /^\/api\/workspaces\/([^/]+)\/profile\/logo(\/content)?$/.exec(pathname);
+      if (logo) {
+        const content = Boolean(logo[2]);
+        if (!allowedMethod(response, request.method, ...(content ? ["GET"] : ["GET", "PUT", "DELETE"]))) return;
+        const actor = await verifyToken(request.headers.authorization);
+        const workspace = logo[1].toLowerCase();
+        if (!isUuid(workspace)) throw new HttpError(400, "invalid_id");
+        const result = await workspaceLogoRequest(request, pool, attachmentStore, { actor, workspace, content });
+        if (result.bytes) {
+          response.writeHead(200, {
+            "Content-Type": result.mediaType, "Content-Length": result.bytes.length,
+            "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+          });
+          response.end(result.bytes);
+        } else {
+          reply(response, 200, result);
+        }
         return;
       }
 

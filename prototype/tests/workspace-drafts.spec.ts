@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { draftKey, exampleQuote, newQuote } from "../src/quote-drafts";
 import { priceKey, type PriceEntry } from "../src/price-book";
 import type { QuoteClient } from "../src/quote-clients";
-import type { BusinessProfile, PhotoAttachment, Workspace, WorkspaceQuote } from "../src/workspace-api";
+import type { BusinessLogo, BusinessProfile, PhotoAttachment, Workspace, WorkspaceQuote } from "../src/workspace-api";
 
 const activityA = "aaaaaaaa-0000-4000-8000-000000000001";
 const activityB = "bbbbbbbb-0000-4000-8000-000000000002";
@@ -15,6 +15,7 @@ const alice = { id: "alice", email: "alice@example.test", emailVerified: true };
 const bob = { id: "bob", email: "bob@example.test", emailVerified: true };
 const viewer = { id: "viewer", email: "viewer@example.test", emailVerified: true };
 const newOwner = { id: "new-owner", email: "nuovo@example.test", emailVerified: true };
+const logoSample = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADUlEQVQImWP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==", "base64");
 
 async function fixture(page: Page, origin: string | undefined, account: typeof alice | null = null) {
   const memberships: Record<string, Workspace[]> = {
@@ -41,8 +42,12 @@ async function fixture(page: Page, origin: string | undefined, account: typeof a
   };
   const prices: Record<string, PriceEntry[]> = { [activityA]: [], [activityB]: [], [activityC]: [], [activityD]: [] };
   const profiles = new Map<string, BusinessProfile>();
+  const logos = new Map<string, { logo: BusinessLogo; bytes: Buffer | null }>([[activityB, {
+    logo: { version: 1, present: true, available: true, cleanupPending: false }, bytes: logoSample,
+  }]]);
   const photos = new Map<string, PhotoAttachment & { bytes: Buffer }>();
   let photoInterrupted = false;
+  let logoInterrupted = false;
   const exp = Math.floor(Date.now() / 1000) + 900;
   const token = (actor: typeof alice) => `e30.${Buffer.from(JSON.stringify({ sub: actor.id, exp })).toString("base64url")}.test`;
   const headers = {
@@ -94,6 +99,30 @@ async function fixture(page: Page, origin: string | undefined, account: typeof a
     }
     const membership = workspaces.find((item) => item.id === workspace);
     if (!membership) return route.fulfill({ status: 404, json: { error: "not_found" } });
+    if (resource === "profile" && quoteId === "logo") {
+      const current = logos.get(workspace);
+      if (method === "GET") {
+        if (subresource === "content") return current?.bytes
+          ? route.fulfill({ contentType: "image/png", body: current.bytes })
+          : route.fulfill({ status: 404, json: { error: "not_found" } });
+        return route.fulfill({ json: {
+          logo: current?.logo ?? { version: 0, present: false, available: true, cleanupPending: false },
+        } });
+      }
+      if (membership.role !== "owner") return route.fulfill({ status: 403, json: { error: "owner_required" } });
+      if (method === "PUT" && logoInterrupted) {
+        logoInterrupted = false;
+        return route.fulfill({ status: 503, json: { error: "logo_storage_unavailable" } });
+      }
+      const version = current?.logo.version ?? 0;
+      if (route.request().headers()["x-myllo-logo-version"] !== String(version)) {
+        return route.fulfill({ status: 409, json: { error: "logo_conflict" } });
+      }
+      const bytes = route.request().postDataBuffer();
+      const logo = { version: version + 1, present: method === "PUT", available: true, cleanupPending: false };
+      logos.set(workspace, { logo, bytes });
+      return route.fulfill({ json: { logo } });
+    }
     if (resource === "profile") {
       const current = profiles.get(workspace) ?? { id: workspace, name: membership.name, email: "", phone: "", address: "", taxNumber: "", version: 1 };
       if (method === "GET") return route.fulfill({ json: { profile: current } });
@@ -171,7 +200,11 @@ async function fixture(page: Page, origin: string | undefined, account: typeof a
     rows.set(quoteId, quote);
     return route.fulfill({ status: previous ? 200 : 201, json: { quote } });
   });
-  return { atelier, bottega, contacts, prices, photos, profiles, newDrafts, interruptPhoto: () => { photoInterrupted = true; } };
+  return {
+    atelier, bottega, contacts, prices, photos, profiles, logos, newDrafts,
+    interruptPhoto: () => { photoInterrupted = true; },
+    interruptLogo: () => { logoInterrupted = true; },
+  };
 }
 
 async function signIn(page: Page, email: string) {
@@ -236,6 +269,9 @@ test("chi ha accesso in sola lettura può consultare una bozza senza modificarla
   await page.getByRole("button", { name: "Dati attività Bottega Bruno", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Nome dell’attività" })).toHaveAttribute("readonly", "");
   await expect(page.getByRole("button", { name: "Salva dati attività" })).toHaveCount(0);
+  const logo = page.getByRole("region", { name: "Logo dell’attività" });
+  await expect(logo.getByRole("img", { name: "Logo aziendale" })).toHaveJSProperty("naturalWidth", 1);
+  await expect(logo.getByRole("button")).toHaveCount(0);
   await page.getByRole("button", { name: "Torna alle attività" }).click();
   await page.getByRole("button", { name: "Bottega Bruno · Sola lettura", exact: true }).click();
   await expect(page.getByRole("button", { name: /^A corpo / })).toHaveCount(0);
@@ -263,11 +299,51 @@ test("crea la prima attività, salva un preventivo e completa i dati aziendali",
   await page.getByRole("textbox", { name: "Email dell’attività" }).fill("studio@example.test");
   await page.getByRole("textbox", { name: "Partita IVA o codice fiscale" }).fill("12345678901");
   await page.getByRole("button", { name: "Salva dati attività" }).click();
-  await expect(page.getByRole("status")).toContainText("Dati dell’attività salvati.");
+  await expect(page.getByText("Dati dell’attività salvati.", { exact: true })).toBeVisible();
   expect(profiles.get(activityD)).toMatchObject({ name: "Studio Pareti Alba", email: "studio@example.test", version: 2 });
   await page.getByRole("button", { name: "Torna alle attività" }).click();
   await page.getByRole("button", { name: "Studio Pareti Alba", exact: true }).click();
   await expect(page.getByRole("button", { name: /Prima finitura/ })).toBeVisible();
+});
+
+test("il titolare carica, sostituisce e rimuove il logo dell’attività", async ({ page, baseURL }) => {
+  const { logos, interruptLogo } = await fixture(page, baseURL, alice);
+  await page.goto("/");
+  const profile = page.getByRole("button", { name: "Dati attività Finiture Alba", exact: true });
+  await profile.click();
+  const logo = page.getByRole("region", { name: "Logo dell’attività" });
+  const picker = logo.locator('input[type="file"]');
+  await expect(logo.getByRole("button", { name: "Carica logo" })).toBeVisible();
+  await picker.setInputFiles({ name: "logo.svg", mimeType: "image/svg+xml", buffer: Buffer.from("<svg/>") });
+  await expect(logo.getByRole("alert")).toContainText("PNG, JPG o WebP");
+  expect(logos.has(activityA)).toBe(false);
+  await picker.setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: logoSample });
+  await expect(logo.getByText("Logo salvato.")).toBeVisible();
+  const image = logo.getByRole("img", { name: "Logo aziendale" });
+  await expect(image).toHaveJSProperty("naturalWidth", 1);
+  const replacement = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADUlEQVQImWNgYPj/HwADAgH/xCAAOgAAAABJRU5ErkJggg==", "base64");
+  const previous = await image.getAttribute("src");
+  interruptLogo();
+  await picker.setInputFiles({ name: "nuovo-logo.png", mimeType: "image/png", buffer: replacement });
+  await expect(logo.getByRole("alert")).toHaveText("Impossibile salvare il logo. Riprova.");
+  expect(await image.getAttribute("src")).toBe(previous);
+  expect(logos.get(activityA)?.logo.version).toBe(1);
+  const fileChooser = page.waitForEvent("filechooser");
+  await logo.getByRole("button", { name: "Sostituisci logo" }).click();
+  await (await fileChooser).setFiles({ name: "nuovo-logo.png", mimeType: "image/png", buffer: replacement });
+  await expect(logo.getByText("Logo salvato.")).toBeVisible();
+  expect(logos.get(activityA)).toMatchObject({ logo: { version: 2, present: true }, bytes: replacement });
+  await page.getByRole("button", { name: "Torna alle attività" }).click();
+  await profile.click();
+  await expect(image).toHaveJSProperty("naturalWidth", 1);
+  await logo.getByRole("button", { name: "Rimuovi logo" }).click();
+  await logo.getByRole("button", { name: "Annulla" }).click();
+  await expect(image).toBeVisible();
+  await logo.getByRole("button", { name: "Rimuovi logo" }).click();
+  await logo.getByRole("button", { name: "Conferma rimozione" }).click();
+  await expect(logo.getByText("Logo rimosso.")).toBeVisible();
+  await expect(image).toHaveCount(0);
+  expect(logos.get(activityA)).toMatchObject({ logo: { version: 3, present: false }, bytes: null });
 });
 
 test("collega un cliente e conserva il prezzo scelto quando cambia il listino", async ({ page, baseURL }) => {
