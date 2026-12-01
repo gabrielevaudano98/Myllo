@@ -85,6 +85,9 @@ function Toolbar({ onBack }: { onBack?: () => void }) {
         </button>
       )}
       <span className="myllo-wordmark">Myllo</span>
+      {storageStatus === "offline" && (
+        <span className="myllo-storage-offline">Bozza da sincronizzare</span>
+      )}
       {storageStatus === "unavailable" && (
         <button className="myllo-storage-retry" type="button" onClick={retryDraftSave}>
           <span>Bozza non salvata</span>
@@ -986,6 +989,7 @@ function DraftSaveStatus() {
     saved: connected ? (online ? "Bozza salvata nell’attività" : "Bozza salvata nell’attività. Sei offline.") :
       (online ? "Bozza salvata su questo dispositivo" : "Bozza salvata su questo dispositivo. Sei offline."),
     saving: "Salvataggio della bozza in corso…",
+    offline: "Sei offline. Le modifiche restano in questa scheda. Tienila aperta per sincronizzarle al ritorno della rete.",
     unavailable: "Il salvataggio non è riuscito. Le modifiche sono ancora in questa scheda. Riprova prima di chiuderla.",
     conflict: "Una bozza è stata aggiornata altrove. Salva una copia per conservare le tue modifiche.",
   }[storageStatus];

@@ -32,8 +32,18 @@
   letter-spacing: -.06em;
 }
 
-.myllo-toolbar:has(.myllo-storage-retry) {
+.myllo-toolbar:has(.myllo-storage-retry, .myllo-storage-offline) {
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+
+.myllo-storage-offline {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  color: var(--myllo-muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: end;
 }
 
 .myllo-toolbar .myllo-storage-retry {
