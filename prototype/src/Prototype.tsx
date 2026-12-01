@@ -62,8 +62,8 @@ function useQuote() {
 
 function Toolbar({ onBack, announceDraftStatus }: { onBack?: () => void; announceDraftStatus: boolean }) {
   const state = useQuote();
-  const { storageStatus, retryDraftSave, copyConflict, connected, readOnly } = state;
-  const announce = announceDraftStatus && connected && !readOnly;
+  const { activeId, storageStatus, retryDraftSave, copyConflict, readOnly } = state;
+  const announce = announceDraftStatus && activeId && !readOnly;
   const [copying, setCopying] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
 
@@ -87,7 +87,7 @@ function Toolbar({ onBack, announceDraftStatus }: { onBack?: () => void; announc
         </button>
       )}
       <span className="myllo-wordmark">Myllo</span>
-      <span className="myllo-visually-hidden" aria-live={announce ? "polite" : "off"} aria-atomic="true">
+      <span className="myllo-visually-hidden" aria-live="polite" aria-atomic="true">
         {announce ? draftSaveMessage(state) : ""}
       </span>
       {storageStatus === "offline" && (

@@ -294,8 +294,11 @@ test("distingue modifiche offline, sincronizzazione e riprova nell’attività",
   const { atelier, interruptSave } = await fixture(page, baseURL, alice);
   await page.goto("/");
   await page.getByRole("button", { name: "Finiture Alba", exact: true }).click();
+  const announcement = page.getByTestId("flow-fixed-header").locator('[aria-live="polite"]');
+  await expect(announcement).toBeEmpty();
   await page.getByRole("button", { name: "Tutti i preventivi" }).click();
   await expect(page.getByRole("status")).toHaveText("Nessuna bozza salvata.");
+  await expect(announcement).toBeEmpty();
   await page.getByRole("button", { name: "Nuovo preventivo" }).click();
   await page.getByRole("button", { name: /^A corpo / }).click();
   const title = page.getByRole("textbox", { name: "Nome del lavoro" });
@@ -313,7 +316,6 @@ test("distingue modifiche offline, sincronizzazione e riprova nell’attività",
   await expect(page.getByText("Bozza da sincronizzare", { exact: true })).toBeVisible();
   expect(atelier.get(original.id)?.draft.title).toBe("Finitura in soggiorno");
   await page.getByRole("button", { name: "Indietro" }).click();
-  const announcement = page.getByTestId("flow-fixed-header").locator('[aria-live="polite"]');
   await expect(announcement).toContainText("Sei offline.");
   await context.setOffline(false);
   await expect(announcement).toHaveText("Bozza salvata nell’attività");
