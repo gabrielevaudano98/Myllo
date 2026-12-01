@@ -30,10 +30,10 @@ export function WorkspaceLogo({ api, workspace, editable }: { api: WorkspaceApi;
   }, [api, workspace, attempt]);
 
   useEffect(() => {
+    setPreviewError(false);
     if (previewVersion === undefined) return;
     const controller = new AbortController();
     let url: string | undefined;
-    setPreviewError(false);
     api.businessLogoContent(workspace, controller.signal).then((image) => {
       if (controller.signal.aborted) return;
       url = URL.createObjectURL(image);
