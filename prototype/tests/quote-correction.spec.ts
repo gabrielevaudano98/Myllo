@@ -62,9 +62,10 @@ for (const device of ["iPhone", "Pixel 10"]) {
     await expect(openings).toHaveAccessibleName("Aperture da sottrarre (m²)");
     await expect(openings).toHaveAttribute("inputmode", "decimal");
     await expect(openings).toHaveAccessibleDescription("Le aperture devono essere inferiori a 48,60 m² di pareti lorde.");
-    await expect(openings).toBeInViewport({ ratio: 1 });
+    // The device frame is scaled to fit, which can introduce subpixel rounding.
+    await expect(openings).toBeInViewport({ ratio: 0.999 });
     const error = page.getByText("Le aperture devono essere inferiori a 48,60 m² di pareti lorde.");
-    await expect(error).toBeInViewport({ ratio: 1 });
+    await expect(error).toBeInViewport({ ratio: 0.999 });
     expect(await openings.evaluate((input) => input.offsetHeight)).toBeGreaterThanOrEqual(44);
     expect(await page.getByRole("button", { name: "Indietro" }).evaluate((button) => button.offsetWidth)).toBeGreaterThanOrEqual(44);
     const contrast = await error.evaluate((label) => {

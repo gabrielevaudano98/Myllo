@@ -28,9 +28,14 @@ export function useWorkspaceDrafts(connected?: ConnectedDrafts) {
   const pending = useRef(new Map<string, WorkspaceQuote>());
   const conflict = useRef<string>(undefined);
   const busy = useRef(false);
+  const retryAfterSave = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const scope = useRef(new AbortController());
-  const flushAfterReconnect = useEffectEvent(() => { void flush(); });
+  const flushAfterReconnect = useEffectEvent(() => {
+    if (conflict.current || !pending.current.size) return;
+    if (busy.current) retryAfterSave.current = true;
+    else void flush();
+  });
 
   useEffect(() => {
     if (!connected) return;
@@ -97,6 +102,10 @@ export function useWorkspaceDrafts(connected?: ConnectedDrafts) {
       if (!signal.aborted) setStatus(conflict.current ? "conflict" : navigator.onLine ? "unavailable" : "offline");
     } finally {
       busy.current = false;
+      if (retryAfterSave.current) {
+        retryAfterSave.current = false;
+        if (!signal.aborted) void flush();
+      }
     }
   }
 
