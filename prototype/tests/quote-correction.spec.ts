@@ -67,7 +67,10 @@ for (const device of ["iPhone", "Pixel 10"]) {
     const error = page.getByText("Le aperture devono essere inferiori a 48,60 m² di pareti lorde.");
     await expect(error).toBeInViewport({ ratio: 0.999 });
     expect(await openings.evaluate((input) => input.offsetHeight)).toBeGreaterThanOrEqual(44);
-    expect(await page.getByRole("button", { name: "Indietro" }).evaluate((button) => button.offsetWidth)).toBeGreaterThanOrEqual(44);
+    const backTarget = await page.getByRole("button", { name: "Indietro" }).evaluate((button) => (
+      Math.min(button.offsetWidth, button.offsetHeight)
+    ));
+    expect(backTarget).toBeGreaterThanOrEqual(44);
     const contrast = await error.evaluate((label) => {
       function luminance(color: string) {
         const channels = color.match(/\d+/g)?.slice(0, 3).map((part) => {
