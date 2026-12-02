@@ -1,0 +1,6 @@
+{
+  "identifier": "it.myllo.tauriprobe",
+  "app": {
+    "withGlobalTauri": true
+  }
+}

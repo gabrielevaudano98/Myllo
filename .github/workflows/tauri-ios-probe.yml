@@ -1,0 +1,93 @@
+name: Prova Tauri iOS
+
+on:
+  push:
+    branches: [codex/51-tauri-ios]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tauri-ios-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    name: Build e collaudo nel simulatore iPhone
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      RUSTUP_TOOLCHAIN: "1.92.0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_INCREMENTAL: "false"
+      MYLLO_IOS_BUNDLE_ID: it.myllo.tauriprobe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            prototype/package-lock.json
+            spikes/51-tauri-windows/package-lock.json
+      - name: Compila il frontend e prova calcoli e PDF
+        working-directory: prototype
+        run: |
+          npm ci
+          npm run test:quote
+          npm run build
+          npm run test:sites
+      - name: Prepara Xcode, Rust e il simulatore
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add aarch64-apple-ios-sim
+          device=$(xcrun simctl create "Myllo Probe iPhone 16 Pro" \
+            com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro \
+            com.apple.CoreSimulator.SimRuntime.iOS-18-5)
+          printf 'MYLLO_IOS_DEVICE=%s\n' "$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+      - name: Compila l’app ARM64 per il simulatore
+        id: app
+        working-directory: spikes/51-tauri-windows
+        run: |
+          npm ci --ignore-scripts
+          mkdir -p src-tauri/icons
+          node --input-type=module <<'JS'
+          import { writeFileSync } from "node:fs";
+          const icon = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADUlEQVQImWNgYPj/HwADAgH/xCAAOgAAAABJRU5ErkJggg==";
+          writeFileSync("src-tauri/icons/icon.png", Buffer.from(icon, "base64"));
+          JS
+          npm run tauri -- ios init --ci --skip-targets-install
+          npm run tauri -- ios build --ci --debug --target aarch64-sim --no-sign
+
+          app=$(find src-tauri/gen/apple -type d -path '*/build/*' -name '*.app' -prune | head -n 1)
+          test -d "$app"
+          bundle_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
+          [[ "$bundle_id" == "$MYLLO_IOS_BUNDLE_ID" ]]
+          [[ $(xcrun lipo -archs "$app/$executable") == arm64 ]]
+          xcrun vtool -show-build "$app/$executable" | tee "$RUNNER_TEMP/myllo-ios-build.txt"
+          grep -q 'platform IOSSIMULATOR' "$RUNNER_TEMP/myllo-ios-build.txt"
+
+          mkdir -p "$RUNNER_TEMP/myllo-ios"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/myllo-ios/myllo-ios-simulator.zip"
+          cp src-tauri/Cargo.lock "$RUNNER_TEMP/myllo-ios/Cargo.lock"
+          printf 'MYLLO_IOS_APP=%s/%s\n' "$PWD" "$app" >> "$GITHUB_ENV"
+      - name: Prova il preventivatore e riaprilo dopo un riavvio
+        run: bash spikes/51-tauri-windows/ios-smoke.sh
+      - name: Ferma il simulatore
+        if: always() && env.MYLLO_IOS_DEVICE != ''
+        run: xcrun simctl shutdown "$MYLLO_IOS_DEVICE" || true
+      - name: Conserva app, screenshot e log della prova
+        if: always() && steps.app.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: myllo-tauri-ios-probe-${{ github.sha }}
+          path: ${{ runner.temp }}/myllo-ios/
+          if-no-files-found: error
+          retention-days: 7
