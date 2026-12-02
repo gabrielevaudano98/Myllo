@@ -5,6 +5,8 @@ Preventivi per imbianchini, decoratori e imprese di finiture. Il prodotto parte 
 La pianificazione vive nelle [milestone di GitHub](https://github.com/gabrielevaudano98/Myllo/milestones). Il modo di lavorare è descritto nell’[issue #98](https://github.com/gabrielevaudano98/Myllo/issues/98).
 
 I [casi campione del preventivatore](docs/casi-preventivo.md) descrivono misure, importi attesi e PDF fittizi.
+Il [protocollo di collaudo](docs/collaudo-preventivatore.md) guida il confronto con imbianchini e decoratori.
+La [guida a design, copy e QA](docs/design-e-qa.md) descrive strumenti e verifiche.
 Le [fondamenta dati](database/README.md) documentano le migrazioni PostgreSQL e la prova di isolamento fra attività.
 L’[API Myllo](server/README.md) documenta il servizio autenticato e le prove HTTP su PostgreSQL.
 La [configurazione delle email di accesso](docs/email-account.md) descrive il collegamento Neon Auth e Brevo e le prove su conferma e recupero.
