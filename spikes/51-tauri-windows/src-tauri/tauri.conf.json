@@ -1,0 +1,20 @@
+{
+  "productName": "Myllo Collaudo",
+  "version": "0.1.0",
+  "identifier": "it.myllo.tauri-probe",
+  "build": {
+    "frontendDist": "../../../prototype/dist/client"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Myllo Collaudo",
+        "width": 580,
+        "height": 900
+      }
+    ]
+  },
+  "bundle": {
+    "active": false
+  }
+}

@@ -1,0 +1,83 @@
+name: Prova Tauri Windows
+
+on:
+  push:
+    branches: [spike/51-tauri-windows]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tauri-windows-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Compila e prova in WebView2
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_INCREMENTAL: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: prototype/package-lock.json
+      - name: Compila lo stesso frontend web
+        working-directory: prototype
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test:quote
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test:sites
+      - name: Prepara la toolchain Rust
+        run: |
+          rustup toolchain install 1.92.0 --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc +1.92.0 --version
+      - name: Compila l'eseguibile di prova
+        id: build
+        working-directory: spikes/51-tauri-windows/src-tauri
+        run: |
+          New-Item -ItemType Directory -Path icons -Force | Out-Null
+          $bitmap = [System.Drawing.Bitmap]::new(32, 32)
+          $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+          $graphics.Clear([System.Drawing.Color]::FromArgb(32, 31, 27))
+          $graphics.Dispose()
+          $bitmap.Save((Join-Path $PWD 'icons/icon.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+          $icon = [System.Drawing.Icon]::FromHandle($bitmap.GetHicon())
+          $file = [System.IO.File]::Create((Join-Path $PWD 'icons/icon.ico'))
+          try { $icon.Save($file) } finally { $file.Dispose(); $icon.Dispose(); $bitmap.Dispose() }
+          cargo +1.92.0 generate-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.92.0 build --locked
+      - name: Verifica il preventivatore incorporato
+        env:
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-address=127.0.0.1 --remote-debugging-port=9223
+          WEBVIEW2_USER_DATA_FOLDER: ${{ runner.temp }}\myllo-tauri-probe
+        run: |
+          $application = Start-Process -FilePath './spikes/51-tauri-windows/src-tauri/target/debug/myllo-tauri-probe.exe' -WindowStyle Hidden -PassThru
+          try {
+            node spikes/51-tauri-windows/smoke.mjs
+            exit $LASTEXITCODE
+          } finally {
+            Stop-Process -Id $application.Id -ErrorAction SilentlyContinue
+          }
+      - name: Conserva eseguibile e lockfile della prova
+        if: always() && steps.build.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: myllo-tauri-windows-probe-${{ github.sha }}
+          path: |
+            spikes/51-tauri-windows/src-tauri/target/debug/myllo-tauri-probe.exe
+            spikes/51-tauri-windows/src-tauri/Cargo.lock
+          if-no-files-found: error
+          retention-days: 7
