@@ -2,7 +2,16 @@ import { createRequire } from "node:module";
 
 const require = createRequire(new URL("../../prototype/package.json", import.meta.url));
 const { chromium, expect } = require("@playwright/test");
-const browser = await chromium.connectOverCDP("http://127.0.0.1:9223", { timeout: 30_000 });
+const endpoint = "http://127.0.0.1:9223";
+await expect.poll(async () => {
+  try {
+    const response = await fetch(`${endpoint}/json/version`, { signal: AbortSignal.timeout(1_000) });
+    return response.ok && Boolean((await response.json()).webSocketDebuggerUrl);
+  } catch {
+    return false;
+  }
+}, { message: "Attesa dell’avvio del WebView2", timeout: 30_000 }).toBe(true);
+const browser = await chromium.connectOverCDP(endpoint, { timeout: 15_000 });
 
 try {
   const [context] = browser.contexts();

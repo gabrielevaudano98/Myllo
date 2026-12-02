@@ -64,13 +64,18 @@ jobs:
           WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-address=127.0.0.1 --remote-debugging-port=9223
           WEBVIEW2_USER_DATA_FOLDER: ${{ runner.temp }}\myllo-tauri-probe
         run: |
-          $application = Start-Process -FilePath './spikes/51-tauri-windows/src-tauri/target/debug/myllo-tauri-probe.exe' -WindowStyle Hidden -PassThru
+          $stdout = Join-Path $env:RUNNER_TEMP 'myllo-probe.stdout'
+          $stderr = Join-Path $env:RUNNER_TEMP 'myllo-probe.stderr'
+          $application = Start-Process -FilePath './spikes/51-tauri-windows/src-tauri/target/debug/myllo-tauri-probe.exe' `
+            -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           try {
             node spikes/51-tauri-windows/smoke.mjs
-            exit $LASTEXITCODE
+            $smokeStatus = $LASTEXITCODE
           } finally {
             Stop-Process -Id $application.Id -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath $stdout,$stderr
           }
+          exit $smokeStatus
       - name: Conserva eseguibile e lockfile della prova
         if: always() && steps.build.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
