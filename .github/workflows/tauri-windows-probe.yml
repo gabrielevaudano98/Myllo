@@ -59,6 +59,29 @@ jobs:
           cargo +1.92.0 generate-lockfile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +1.92.0 build --locked
+      - name: Prepara il runtime WebView2
+        run: |
+          $runtimeRoots = @(
+            "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application",
+            "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application"
+          )
+          function Find-WebViewRuntime {
+            Get-ChildItem -LiteralPath $runtimeRoots -Filter 'msedgewebview2.exe' -File -Recurse -Depth 1 -ErrorAction SilentlyContinue |
+              Select-Object -First 1
+          }
+          if (!(Find-WebViewRuntime)) {
+            $installer = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $installer
+            $signature = Get-AuthenticodeSignature -LiteralPath $installer
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)CN=Microsoft Corporation(,|$)') {
+              throw 'Invalid signature on WebView2 bootstrapper'
+            }
+            $setup = Start-Process -FilePath $installer -ArgumentList '/silent', '/install' -WindowStyle Hidden -Wait -PassThru
+            if ($setup.ExitCode -ne 0) { throw "WebView2 setup exited with $($setup.ExitCode)" }
+          }
+          $runtime = Find-WebViewRuntime
+          if (!$runtime) { throw 'WebView2 runtime unavailable' }
+          Write-Host "WebView2 $($runtime.VersionInfo.ProductVersion)"
       - name: Verifica il preventivatore incorporato
         env:
           WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-address=127.0.0.1 --remote-debugging-port=9223
@@ -72,6 +95,9 @@ jobs:
             node spikes/51-tauri-windows/smoke.mjs
             $smokeStatus = $LASTEXITCODE
           } finally {
+            $application.Refresh()
+            Write-Host "Application exited: $($application.HasExited)"
+            Write-Host "WebView2 processes: $(@(Get-Process -Name msedgewebview2 -ErrorAction SilentlyContinue).Count)"
             Stop-Process -Id $application.Id -ErrorAction SilentlyContinue
             Get-Content -LiteralPath $stdout,$stderr
           }
