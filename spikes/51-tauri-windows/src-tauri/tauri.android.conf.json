@@ -1,3 +1,11 @@
 {
-  "identifier": "it.myllo.tauriprobe"
+  "identifier": "it.myllo.tauriprobe",
+  "app": {
+    "windows": [
+      {
+        "title": "Myllo Collaudo",
+        "useHttpsScheme": true
+      }
+    ]
+  }
 }

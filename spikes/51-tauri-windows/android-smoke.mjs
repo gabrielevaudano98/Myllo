@@ -8,8 +8,11 @@ if (!device) throw new Error("Android test emulator unavailable");
 try {
   const webview = await device.webView({ pkg: "it.myllo.tauriprobe" }, { timeout: 45_000 });
   const page = await webview.page();
-  await expect(page).toHaveURL(/^https?:\/\/tauri\.localhost\//);
+  page.on("pageerror", (error) => console.error("Myllo Android WebView:", error.message));
+  await expect(page).toHaveURL(/^https:\/\/tauri\.localhost\//);
   await expect(page).toHaveTitle("Myllo · Preventivi");
+  expect(await page.evaluate(() => window.isSecureContext && typeof crypto.randomUUID === "function"))
+    .toBe(true);
 
   await page.getByRole("button", { name: /^A corpo / }).click();
   const title = page.getByRole("textbox", { name: "Nome del lavoro" });
