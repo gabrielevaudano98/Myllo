@@ -1,9 +1,24 @@
-use tauri::webview::PageLoadEvent;
+use tauri::{Manager, webview::PageLoadEvent};
 
 #[tauri::command]
-fn ios_smoke_result(phase: &str, passed: bool, detail: &str) {
+fn ios_smoke_result(
+    app: tauri::AppHandle,
+    phase: &str,
+    passed: bool,
+    detail: &str,
+) -> Result<(), String> {
+    if !matches!(phase, "create" | "resume") {
+        return Err("Invalid iOS smoke phase".into());
+    }
+
+    let documents = app.path().document_dir().map_err(|error| error.to_string())?;
+    std::fs::create_dir_all(&documents).map_err(|error| error.to_string())?;
     let outcome = if passed { "PASS" } else { "FAIL" };
-    println!("MYLLO_IOS_SMOKE {phase} {outcome}: {detail}");
+    let result = format!("MYLLO_IOS_SMOKE {phase} {outcome}: {detail}\n");
+    let report = documents.join(format!("myllo-smoke-{phase}.log"));
+    let temporary = report.with_extension("tmp");
+    std::fs::write(&temporary, &result).map_err(|error| error.to_string())?;
+    std::fs::rename(temporary, report).map_err(|error| error.to_string())
 }
 
 pub fn attach(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {

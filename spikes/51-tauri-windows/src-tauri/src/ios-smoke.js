@@ -3,7 +3,16 @@ async function runIosQuoteSmoke(phase) {
   const offlineTitle = "Ripresa disimpegno offline";
   const internalNote = "Campione da provare a luce naturale";
   const amount = "325,50";
-  const report = (passed, detail) => window.__TAURI__.core.invoke("ios_smoke_result", { phase, passed, detail });
+  async function report(passed, detail) {
+    try {
+      await window.__TAURI__.core.invoke("ios_smoke_result", { phase, passed, detail });
+    } catch (error) {
+      const notice = document.createElement("pre");
+      notice.textContent = `Esito iOS: ${detail}. Errore di registrazione: ${error}`;
+      notice.style.cssText = "position:fixed;inset:auto 0 0;background:white;z-index:9999;white-space:pre-wrap;";
+      document.body.append(notice);
+    }
+  }
   const current = (selector) => document.querySelector(`[data-flow-current="true"] ${selector}`);
 
   async function waitFor(read, description) {

@@ -7,27 +7,28 @@ artifact_dir=${RUNNER_TEMP:?}/myllo-ios
 
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "${MYLLO_IOS_APP:?}"
+data_dir=$(xcrun simctl get_app_container "$device" "$bundle_id" data)
 
 run_phase() {
   local phase=$1
-  local stdout="$artifact_dir/$phase.log"
   local stderr="$artifact_dir/$phase-errors.log"
-  : > "$stdout"
+  local report="$data_dir/Documents/myllo-smoke-$phase.log"
   : > "$stderr"
   SIMCTL_CHILD_MYLLO_IOS_SMOKE="$phase" xcrun simctl launch \
-    --stdout="$stdout" --stderr="$stderr" "$device" "$bundle_id"
+    --stderr="$stderr" "$device" "$bundle_id"
 
   for ((attempt=0; attempt<45; attempt++)); do
-    if grep -Fq "MYLLO_IOS_SMOKE $phase PASS" "$stdout"; then
-      cat "$stdout"
-      return 0
-    fi
-    if grep -Fq "MYLLO_IOS_SMOKE $phase FAIL" "$stdout" "$stderr"; then
+    if [[ -s "$report" ]]; then
+      cp "$report" "$artifact_dir/$phase.log"
+      cat "$report"
+      if grep -Fq "MYLLO_IOS_SMOKE $phase PASS" "$report"; then
+        return 0
+      fi
       break
     fi
     sleep 1
   done
-  cat "$stdout" "$stderr"
+  cat "$stderr"
   xcrun simctl io "$device" screenshot "$artifact_dir/$phase-failure.png" || true
   return 1
 }
