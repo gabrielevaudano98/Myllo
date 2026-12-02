@@ -1,0 +1,117 @@
+name: Prova Tauri Android
+
+on:
+  push:
+    branches: [spike/51-tauri-android]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tauri-android-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: APK Android e collaudo emulato
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_INCREMENTAL: "false"
+      RUSTUP_TOOLCHAIN: "1.92.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            prototype/package-lock.json
+            spikes/51-tauri-windows/package-lock.json
+      - name: Compila il frontend e prova calcoli e PDF
+        working-directory: prototype
+        run: |
+          npm ci
+          npm run test:quote
+          npm run build
+          npm run test:sites
+      - name: Prepara la toolchain Android e Rust
+        run: |
+          printf 'JAVA_HOME=%s\n' "$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          printf 'NDK_HOME=%s\n' "$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+          test -d "$ANDROID_HOME/ndk/27.3.13750724"
+          test -n "$JAVA_HOME_21_X64"
+          if [[ ! -d "$ANDROID_HOME/platforms/android-37.0" && ! -d "$ANDROID_HOME/platforms/android-37" ]]; then
+            sdkmanager 'platforms;android-37.0'
+          fi
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add aarch64-linux-android x86_64-linux-android
+      - name: Compila gli APK ARM64 e x86_64
+        id: apk
+        working-directory: spikes/51-tauri-windows
+        run: |
+          npm ci --ignore-scripts
+          mkdir -p src-tauri/icons
+          node --input-type=module <<'JS'
+          import { writeFileSync } from "node:fs";
+          const icon = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADUlEQVQImWNgYPj/HwADAgH/xCAAOgAAAABJRU5ErkJggg==";
+          writeFileSync("src-tauri/icons/icon.png", Buffer.from(icon, "base64"));
+          JS
+          npm run tauri -- android init --ci --skip-targets-install
+          npm run tauri -- android build --ci --debug --apk --split-per-abi --target aarch64 x86_64
+
+          mkdir -p "$RUNNER_TEMP/myllo-android"
+          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          while IFS= read -r -d '' apk; do
+            entries=$(unzip -Z1 "$apk")
+            for abi in arm64-v8a x86_64; do
+              if grep -Fqx "lib/$abi/libmyllo_probe.so" <<< "$entries"; then
+                "$apksigner" verify "$apk"
+                cp "$apk" "$RUNNER_TEMP/myllo-android/myllo-$abi-debug.apk"
+              fi
+            done
+          done < <(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print0)
+          test -s "$RUNNER_TEMP/myllo-android/myllo-arm64-v8a-debug.apk"
+          test -s "$RUNNER_TEMP/myllo-android/myllo-x86_64-debug.apk"
+          cp src-tauri/Cargo.lock "$RUNNER_TEMP/myllo-android/Cargo.lock"
+      - name: Avvia un emulatore Android 35
+        env:
+          ANDROID_AVD_HOME: ${{ runner.temp }}/myllo-avd
+        run: |
+          test -e /dev/kvm
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          image='system-images;android-35;google_apis;x86_64'
+          sdkmanager "$image"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd --name myllo-probe --package "$image" --device pixel_6 <<< "no"
+          "$ANDROID_HOME/emulator/emulator" -avd myllo-probe -port 5554 -accel on \
+            -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect \
+            > "$RUNNER_TEMP/myllo-emulator.log" 2>&1 &
+          timeout 180 adb -s emulator-5554 wait-for-device
+          timeout 180 bash -c 'until [[ $(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done'
+          adb -s emulator-5554 shell input keyevent 82
+      - name: Prova il preventivatore nella WebView Android
+        run: |
+          adb -s emulator-5554 install "$RUNNER_TEMP/myllo-android/myllo-x86_64-debug.apk"
+          component=$(adb -s emulator-5554 shell cmd package resolve-activity --brief it.myllo.tauriprobe | tr -d '\r' | tail -n 1)
+          [[ "$component" == it.myllo.tauriprobe/* ]]
+          adb -s emulator-5554 shell am start -W -n "$component"
+          node spikes/51-tauri-windows/android-smoke.mjs
+      - name: Registra la diagnostica dell’emulatore
+        if: failure() && steps.apk.outcome == 'success'
+        run: |
+          if [[ -f "$RUNNER_TEMP/myllo-emulator.log" ]]; then tail -n 70 "$RUNNER_TEMP/myllo-emulator.log"; fi
+          adb -s emulator-5554 logcat -d -t 100 || true
+      - name: Conserva gli APK e il lockfile della prova
+        if: always() && steps.apk.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: myllo-tauri-android-probe-${{ github.sha }}
+          path: ${{ runner.temp }}/myllo-android/
+          if-no-files-found: error
+          retention-days: 7
