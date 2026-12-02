@@ -14,10 +14,10 @@ concurrency:
 jobs:
   ios:
     name: Build e collaudo nel simulatore iPhone
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 25
     env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
       RUSTUP_TOOLCHAIN: "1.92.0"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_DEV_INCREMENTAL: "false"
@@ -46,9 +46,9 @@ jobs:
           xcrun --sdk iphonesimulator --show-sdk-version
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           rustup target add aarch64-apple-ios-sim
-          device=$(xcrun simctl create "Myllo Probe iPhone 16 Pro" \
-            com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro \
-            com.apple.CoreSimulator.SimRuntime.iOS-18-5)
+          device=$(xcrun simctl create "Myllo Probe iPhone 17 Pro" \
+            com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro \
+            com.apple.CoreSimulator.SimRuntime.iOS-26-2)
           printf 'MYLLO_IOS_DEVICE=%s\n' "$device" >> "$GITHUB_ENV"
           xcrun simctl boot "$device"
       - name: Compila l’app ARM64 per il simulatore
