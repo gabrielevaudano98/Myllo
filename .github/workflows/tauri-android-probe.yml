@@ -102,7 +102,9 @@ jobs:
             > "$RUNNER_TEMP/myllo-emulator.log" 2>&1 &
           timeout 180 adb -s emulator-5554 wait-for-device
           timeout 180 bash -c 'until [[ $(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 2; done'
-          adb -s emulator-5554 shell input keyevent 82
+          adb -s emulator-5554 shell svc power stayon true
+          adb -s emulator-5554 shell input keyevent KEYCODE_WAKEUP
+          adb -s emulator-5554 shell wm dismiss-keyguard
       - name: Prova il preventivatore nella WebView Android
         run: |
           adb -s emulator-5554 install "$RUNNER_TEMP/myllo-android/myllo-x86_64-debug.apk"
@@ -114,6 +116,7 @@ jobs:
         if: failure() && steps.apk.outcome == 'success'
         run: |
           if [[ -f "$RUNNER_TEMP/myllo-emulator.log" ]]; then tail -n 70 "$RUNNER_TEMP/myllo-emulator.log"; fi
+          adb -s emulator-5554 shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
           adb -s emulator-5554 logcat -d -t 100 || true
       - name: Conserva gli APK e il lockfile della prova
         if: always() && steps.apk.outcome == 'success'

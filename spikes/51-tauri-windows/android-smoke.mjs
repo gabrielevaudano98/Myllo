@@ -14,7 +14,8 @@ try {
   expect(await page.evaluate(() => window.isSecureContext && typeof crypto.randomUUID === "function"))
     .toBe(true);
 
-  await page.getByRole("button", { name: /^A corpo / }).click();
+  // Keyboard activation avoids waiting for animation frames from the headless WebView.
+  await page.getByRole("button", { name: /^A corpo / }).press("Enter");
   const title = page.getByRole("textbox", { name: "Nome del lavoro" });
   const amount = page.getByRole("textbox", { name: "Importo a corpo (€)" });
   await title.fill("Ripresa disimpegno");
@@ -30,9 +31,9 @@ try {
   await expect(page.getByRole("status")).toHaveText("Bozza salvata su questo dispositivo. Sei offline.");
   await page.context().setOffline(false);
   await page.reload();
-  await page.getByRole("button", { name: /Ripresa disimpegno offline.*Riprendi bozza/ }).click();
+  await page.getByRole("button", { name: /Ripresa disimpegno offline.*Riprendi bozza/ }).press("Enter");
   await expect(amount).toHaveValue("325,50");
-  await page.getByRole("button", { name: "Apri anteprima" }).click();
+  await page.getByRole("button", { name: "Apri anteprima" }).press("Enter");
   const document = page.getByRole("article", { name: "Documento per il cliente" });
   await expect(document).toContainText("325,50 €");
   await expect(document).not.toContainText("Campione da provare a luce naturale");
