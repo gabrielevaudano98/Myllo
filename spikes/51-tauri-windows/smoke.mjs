@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 
 const require = createRequire(new URL("../../prototype/package.json", import.meta.url));
@@ -24,6 +25,7 @@ try {
   const amount = page.getByRole("textbox", { name: "Importo a corpo (€)" });
   await title.fill("Ripresa disimpegno");
   await page.getByRole("textbox", { name: "Cliente", exact: true }).fill("Cliente di prova");
+  await page.getByRole("textbox", { name: "Note interne" }).fill("Campione da provare a luce naturale");
   await amount.fill("325,50");
   await amount.press("Tab");
   await expect(page.getByRole("status")).toHaveText("Bozza salvata su questo dispositivo");
@@ -38,7 +40,15 @@ try {
   await expect(amount).toHaveValue("325,50");
   await page.getByRole("button", { name: "Apri anteprima" }).click();
   await expect(page.getByRole("article", { name: "Documento per il cliente" })).toContainText("325,50 €");
-  console.log("WebView2: caricamento, salvataggio offline, riapertura e anteprima da 325,50 € verificati.");
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 12_000 }),
+    page.getByRole("button", { name: "Scarica PDF" }).click(),
+  ]);
+  const pdf = await readFile(await download.path(), "latin1");
+  expect(pdf).toMatch(/^%PDF-/);
+  expect(pdf).toContain("325,50");
+  expect(pdf).not.toContain("Campione da provare a luce naturale");
+  console.log("WebView2: caricamento, salvataggio offline, riapertura e download del PDF da 325,50 € verificati.");
 } finally {
   await browser.close();
 }
